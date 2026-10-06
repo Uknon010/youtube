@@ -1,0 +1,176 @@
+# Architecture decision record - Phase 1
+
+This document records the decisions that shape the system and *why* each was
+made, so future phases change them deliberately rather than by accident.
+
+---
+
+## 1. Provider interfaces are the modularity seam
+
+**Decision.** Every external dependency - LLM, research, TTS, image, video
+generation, editing, music, storage, publishing, analytics - is accessed only
+through a narrow ABC in `app/core/providers/base.py`, with request/response
+dataclasses as the contract. Concrete backends register themselves and are
+resolved by config string.
+
+**Why.** The roadmap requires swapping the video model (LTX / Hunyuan / Wan /
+hosted APIs) and the compute backend (Lightning / Kaggle / Colab / others)
+without redesign. Interfaces also make every stage unit-testable with mocks and
+let Phase 1 run entirely offline.
+
+**Consequences.**
+- Adding a model = one new class + one `@register` line.
+- Provider selection is config, reviewable in git.
+- Requests/responses are frozen dataclasses, so they can be logged, serialised
+  and diffed without importing the backend.
+- The registry memoises instances; tests can clear it.
+
+**Rejected alternatives.** Hard-coding a "best" model (fails the requirement);
+a plugin package system with entry points (unnecessary complexity for now);
+generic `**kwargs` provider calls (loses the contract, hides breakage).
+
+---
+
+## 2. The pipeline is a linear stage graph with persistent per-stage state
+
+**Decision.** `Stage` is a StrEnum whose declaration order *is* the execution
+order. The orchestrator walks it, skipping stages that are already COMPLETED
+(replayed from the job store), SKIPPED (disabled in config), or beyond
+`stop_after`.
+
+**Why.** Every requirement - resumability, auditability, quality gating - needs
+stage outputs persisted at the moment they succeed. A linear graph with
+persisted outputs gives resume for free and needs no workflow engine.
+
+**Consequences.**
+- A failed job restarts at the first non-completed stage (`main.py resume`).
+- Stage payloads are stored as JSON; on replay they are *revalidated* through
+  `PipelineContext.model_validate`, so types are rebuilt, never trusted.
+- New stages are added by extending the enum and adding one handler.
+
+**Rejected.** Celery/Airflow (infrastructure for a single-machine pipeline);
+DAG libraries (the graph is genuinely linear); in-memory state (loses resume).
+
+---
+
+## 3. Narration is the timing authority (VOICE before STORYBOARD)
+
+**Decision.** Voice synthesis runs *before* storyboarding. Shot boundaries are
+cut from the *measured* beat offsets of the narration audio, not from
+estimates.
+
+**Why.** During development the naive order (storyboard -> voice) produced a
+25s picture track for a 36s narration; `-shortest` then cut the voice
+mid-sentence. Timing picture to measured audio is the only design that stays in
+sync by construction, whichever TTS provider is active.
+
+**Consequences.** `StoryboardBuilder.build(script, narration)` recomputes shot
+starts/durations from `narration.beat_offsets`; caption cues come from
+word-level timestamps of the same audio. Cutting picture anywhere else is a bug.
+
+---
+
+## 4. SQLite for jobs and analytics
+
+**Decision.** Job state and analytics snapshots live in SQLite files under
+`jobs/` with WAL journaling.
+
+**Why.** Zero ops, zero cost, queryable, transactional, and portable to Postgres
+later by swapping the `JobStore`/`AnalyticsStore` internals.
+
+**Consequences.** Single-writer pipelines work today; concurrent multi-process
+rendering would need a real queue later. Payloads are stored as JSON strings,
+which is version-tolerant.
+
+---
+
+## 5. The mock providers are contract tests, not toys
+
+**Decision.** Mocks produce *real artifacts with the right shape*: a real WAV
+with correct duration and word timings, real PNGs at exact 9:16 dimensions, a
+real MP4 via ffmpeg Ken Burns, a real music bed with a licence record.
+
+**Why.** A mock that returns `{"ok": true}` tests nothing. Mocks that exercise
+the actual media paths mean the ffmpeg editor, caption timing, muxing and
+quality gates are all validated in Phase 1, before any paid or heavy component
+exists.
+
+**Consequences.** The e2e suite proves the whole machine; swapping mocks for
+real backends changes no pipeline code.
+
+---
+
+## 6. Content licensing is enforced in code, not by convention
+
+**Decision.**
+- Research sources carry a licence; non-permissive ones are dropped before the
+  scripting stage, and only facts (short extracted sentences) are used.
+- A generated script is checked against the sources with an 8-gram overlap
+  guard; >35% overlap fails the stage ("refusing to publish a rewrite").
+- Music/SFX must present auditable licence evidence (`mock` = generated in
+  process; `library` requires a `licenses.json` manifest row). `UNKNOWN` never
+  reaches the timeline and the quality gate double-checks it.
+
+**Why.** "Use source material for topic discovery/research; final videos must be
+substantially original" is a *policy*, and policies that are not executable are
+eventually violated. The pipeline records provenance (sha256 + licence + source
+URL) in a manifest for every produced asset.
+
+**Consequences.** No copyrighted footage is ever a source; visuals are
+generated. Attribution for CC BY-SA facts is carried into the video description
+by the metadata stage.
+
+---
+
+## 7. Secrets: environment only, never in code, redacted in logs
+
+**Decision.** All credentials come from the environment (optionally via
+`.env`, which is git-ignored). The config loader redacts anything that *looks*
+like a credential from `public_dict()`/logs. Real providers fail fast with an
+actionable message when their key is missing rather than silently degrading.
+
+**Why.** Hard-coded keys are the classic leak; silent degradation hides missing
+credentials until the worst moment.
+
+**Consequences.** `ProviderDisabledError` messages name the exact variable to
+set. Publishing additionally requires *two* opt-ins: the provider name **and**
+`YAF_PIPELINE_ENABLE_PUBLISHING=true`, with `dry_run` defaulting to true.
+
+---
+
+## 8. Editing is several small ffmpeg passes, not one filtergraph
+
+**Decision.** Each timeline item renders to a normalised intermediate segment
+(same fps/size/codec), then concat demuxer, then a separate audio-mix pass
+(loudnorm on narration, static gain on music, `amix`), then mux.
+
+**Why.** Small passes are individually retryable and debuggable; a failed render
+resumes at the failing segment; the same code covers stills (zoompan Ken Burns)
+and clips (scale/pad/tpad/trim). A single mega-filtergraph is opaque and
+brittle.
+
+**Consequences.** Slightly more re-encoding; irrelevant at Shorts length and
+traded for debuggability. Crossfade is currently fade-to-black per segment;
+true `xfade` chaining is a Phase 2 refinement.
+
+---
+
+## 9. Quality is a scored, declarative check suite
+
+**Decision.** Checks declare name/severity/condition/suggestion; the runner
+aggregates into a weighted 0..1 score. Blockers + score threshold => gate.
+`fail_on_blocker` decides whether a failed gate fails the job (resumable) or
+just records the report.
+
+**Why.** Checks measure the artifact, not the pipeline - a file that exists but
+is unusable must fail here, never silently upload.
+
+---
+
+## 10. What is deliberately unfinished
+
+The diffusion backends (LTX, Hunyuan, Wan, hosted API), Piper/ElevenLabs TTS,
+YouTube upload and YouTube Analytics are registered but raise
+`NotImplementedYetError`/`ProviderDisabledError` with instructions. This is the
+honest state of Phase 1: the wiring is proven by tests, and no weights are
+downloaded, no GPU is touched, and nothing is published.

@@ -1,0 +1,165 @@
+"""Video-generation stage service.
+
+One clip per storyboard shot flagged ``use_generated_video``, rendered through
+whichever :class:`VideoProvider` config selects. The service contains no
+model-specific logic, which is what keeps LTX / Hunyuan / Wan / hosted APIs
+interchangeable: it builds a :class:`VideoModelSpec` from config, hands it to the
+provider, and records the result.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from app.core.config import Config
+from app.core.enums import Capability
+from app.core.errors import ProviderDisabledError
+from app.core.logging import get_logger
+from app.core.providers.base import (
+    VideoClipRequest,
+    VideoModelSpec,
+    VideoProvider,
+)
+from app.core.providers.registry import get_typed
+from app.core.types import Storyboard, VideoClip, VisualAsset
+from app.video_generation.backends import default_specs
+from app.video_generation.compute import build_compute_backend, seed_for_shot
+
+_logger = get_logger("video_generation.service")
+
+
+class VideoGenerationService:
+    """Renders motion clips for selected shots via the configured backend."""
+
+    def __init__(self, provider: VideoProvider, config: Config, spec: VideoModelSpec | None = None) -> None:
+        self.provider = provider
+        self.config = config
+        self.spec = spec or self._spec_from_config()
+        if hasattr(self.provider, "spec"):
+            self.provider.spec = self.spec
+
+    def _spec_from_config(self) -> VideoModelSpec:
+        backend = self.config.video_model.backend
+        template = default_specs().get(backend, VideoModelSpec(model_id=backend, backend=backend))
+        device = "cpu" if backend == "mock" else self.config.video_model.device
+        return VideoModelSpec(
+            model_id=self.config.video_model.resolved_checkpoint() or template.model_id,
+            backend=backend,
+            device=device,
+            dtype=self.config.video_model.dtype,
+            num_frames=self.config.video_model.num_frames,
+            fps=self.config.video_model.fps,
+            width=self.config.video_model.width,
+            height=self.config.video_model.height,
+            steps=self.config.video_model.steps,
+            guidance_scale=self.config.video_model.guidance_scale,
+            seed=self.config.video_model.seed,
+            checkpoint=self.config.video_model.checkpoint,
+            allow_weight_download=self.config.video_model.download_weights,
+            extra=dict(self.config.video_model.extra),
+        )
+
+    def render_clips(
+        self,
+        storyboard: Storyboard,
+        visuals: tuple[VisualAsset, ...],
+        *,
+        job_id: str,
+    ) -> tuple[VideoClip, ...]:
+        """Generate a clip for every shot that requests one.
+
+        Still images are passed as conditioning when the backend supports it, so
+        the generated motion is anchored to the storyboard frame.
+        """
+        targets = [shot for shot in storyboard.shots if shot.use_generated_video]
+        if not targets:
+            _logger.info("no shots request generated video", extra={"job_id": job_id})
+            return ()
+
+        if self.config.video_model.max_shots > 0:
+            targets = targets[: self.config.video_model.max_shots]
+
+        by_shot = {asset.shot_id: asset for asset in visuals}
+        target_dir = self.config.paths.sub("clips", job_id, "")
+        clips: list[VideoClip] = []
+
+        for shot in targets:
+            conditioning: Path | None = None
+            asset = by_shot.get(shot.shot_id)
+            if asset is not None and self.provider.supports("image_conditioning"):
+                conditioning = Path(asset.path)
+
+            seconds = min(shot.duration_seconds, self.spec.duration_seconds)
+            frames = max(8, int(seconds * self.spec.fps))
+            output = target_dir / f"{shot.shot_id}.mp4"
+            request = VideoClipRequest(
+                prompt=shot.visual_prompt,
+                negative_prompt=shot.negative_prompt,
+                width=self.spec.width,
+                height=self.spec.height,
+                num_frames=frames,
+                fps=self.spec.fps,
+                seed=seed_for_shot(storyboard.topic, shot.shot_id),
+                steps=self.spec.steps,
+                guidance_scale=self.spec.guidance_scale,
+                image_conditioning=conditioning,
+                spec=self.spec,
+            )
+            result = self.provider.generate(request)
+            clips.append(
+                VideoClip(
+                    shot_id=shot.shot_id,
+                    path=str(result.video_path),
+                    duration_seconds=result.duration_seconds,
+                    fps=result.fps,
+                    width=result.width,
+                    height=result.height,
+                    provider=result.provider,
+                    model=result.model_id,
+                    prompt=shot.visual_prompt,
+                    seed=result.seed,
+                )
+            )
+            _logger.info(
+                "clip generated",
+                extra={
+                    "job_id": job_id,
+                    "shot": shot.shot_id,
+                    "provider": result.provider,
+                    "seconds": result.duration_seconds,
+                    "conditioned": conditioning is not None,
+                },
+            )
+
+        index = target_dir / "index.json"
+        index.write_text(json.dumps([clip.to_dict() for clip in clips], indent=2), encoding="utf-8")
+        _logger.info("clips generated", extra={"job_id": job_id, "clips": len(clips)})
+        return tuple(clips)
+
+    def ensure_ready(self) -> None:
+        """Fail fast when the backend cannot run in this environment.
+
+        Phase 1's mock backend is CPU-only and always ready; the diffusion
+        backends check GPU + checkpoint presence here so a job never dies
+        half-way through a render.
+        """
+        healthy, message = self.provider.health()
+        if not healthy:
+            raise ProviderDisabledError(
+                f"video backend '{self.provider.name}' is not usable: {message}"
+            )
+        if self.config.video_model.backend != "mock":
+            compute = build_compute_backend(self.config.compute)
+            compute.require_gpu()
+            self.provider.prepare(self.spec)
+
+
+def build_video_generation_service(config: Config) -> VideoGenerationService:
+    """Resolve the configured backend; spec wiring happens in the service."""
+    backend = config.video_model.backend or config.providers.video
+    provider = get_typed(Capability.VIDEO, backend, VideoProvider)
+    return VideoGenerationService(provider=provider, config=config)
+
+
+__all__ = ["VideoGenerationService", "build_video_generation_service"]

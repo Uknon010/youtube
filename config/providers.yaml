@@ -1,0 +1,59 @@
+# =============================================================================
+# youtube-ai-factory - provider matrix (documentation as config)
+#
+# This file documents the provider options per capability. The `providers:`
+# block is merged into settings; the `matrix:` block is pure documentation that
+# `main.py providers` reads so the choices stay visible in the CLI.
+# =============================================================================
+
+providers: {}
+
+matrix:
+  llm:
+    mock: offline deterministic task-routed LLM (Phase 1 default)
+    openai: GPT models via OpenAI-compatible API (key required)
+    anthropic: Claude models (key required)
+    gemini: Google Gemini (free tier available)
+    groq: fast open models, free tier (key required)
+  research:
+    mock: offline deterministic corpus (Phase 1 default)
+    wikipedia: CC BY-SA API, no key, free
+    rss: public feeds (arXiv, HN), no key, free
+    wikipedia+mock: live with offline fallback
+  tts:
+    mock: synthesized pseudo-speech, correct duration (Phase 1 default)
+    piper: local neural TTS, CPU, free weights (tens of MB)
+    elevenlabs: hosted neural TTS, free tier
+  image:
+    mock: Pillow procedural art (Phase 1 default)
+    sd15: Stable Diffusion 1.5 local (GPU, ~4GB weights)
+    sdxl: SDXL local (GPU, ~8GB weights)
+    comfyui: ComfyUI server, any checkpoint
+    stability: hosted API (key required)
+  video:
+    mock: ffmpeg Ken Burns from stills (Phase 1 default)
+    ltx: LTX-Video - fast, 9:16 native, 16GB+ VRAM
+    hunyuan: HunyuanVideo - cinematic, 40GB+ VRAM
+    wan: Wan2.1 - strong prompt adherence, 24GB+ VRAM
+    api: hosted video API (no weights, token required)
+  editor:
+    ffmpeg: local ffmpeg multi-pass editor (free)
+    mock: 1-second smoke-test render
+  music:
+    mock: original synthesized bed, licence GENERATED (Phase 1 default)
+    library: pre-cleared folder with licenses.json manifest
+  storage:
+    local: filesystem under data/assets with sha256 manifest
+  publishing:
+    mock: validates request shape, fake receipt (Phase 1 default)
+    youtube: YouTube Data API v3, OAuth refresh token
+  analytics:
+    mock: deterministic synthetic snapshots (Phase 1 default)
+    youtube: YouTube Analytics API, read-only OAuth
+  compute:
+    local: this machine (Phase 1 default - CPU only)
+    lightning: Lightning AI Studios GPU machines
+    kaggle: Kaggle notebooks (free GPU quota)
+    colab: Google Colab (free GPU quota)
+    runpod: RunPod on-demand GPUs
+    modal: Modal serverless GPUs

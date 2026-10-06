@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""youtube-ai-factory CLI.
+
+Commands:
+
+    python main.py run --topic "..." [--job-id ID]     run or resume a job
+    python main.py resume <job_id>                     resume a failed job
+    python main.py status [job_id]                     job + stage status
+    python main.py doctor                              environment report
+    python main.py providers                            registered providers
+    python main.py mock-pipeline                       one-shot offline demo
+
+Every command works with zero configuration: the default providers are the
+offline mocks, so ``run`` costs nothing and touches no external service.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from app.core.config import get_config, load_config, set_config  # noqa: E402
+from app.core.enums import Capability  # noqa: E402
+from app.core.errors import FactoryError  # noqa: E402
+from app.core.ids import new_id  # noqa: E402
+from app.core.logging import configure_logging, get_logger  # noqa: E402
+from app.core.types import PipelineContext  # noqa: E402
+
+_logger = get_logger("cli")
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    config = get_config()
+    from app.agents import JobStore, build_pipeline
+
+    store = JobStore(config.paths.jobs_db)
+    job_id = args.job_id or new_id("job")
+    if args.job_id:
+        store.get_job(job_id)  # raises JobNotFoundError if absent
+    else:
+        config.paths.ensure()
+        store.create_job(
+            job_id,
+            name=args.name or "short",
+            seed_topic=args.topic,
+            config_json=json.dumps(config.public_dict()),
+        )
+        store.save_context(
+            job_id,
+            PipelineContext(
+                job_id=job_id,
+                seed_topic=args.topic,
+                config_fingerprint=config.fingerprint,
+            ),
+        )
+    pipeline = build_pipeline(config, store)
+    context = pipeline.run(job_id)
+    _print_summary(job_id, context, store)
+    return 0
+
+
+def cmd_resume(args: argparse.Namespace) -> int:
+    config = get_config()
+    from app.agents import JobStore, build_pipeline
+
+    store = JobStore(config.paths.jobs_db)
+    job = store.get_job(args.job_id)
+    stage = store.first_pending_stage(args.job_id)
+    _logger.info(
+        "resuming job",
+        extra={"job_id": args.job_id, "from_stage": stage.value, "prior_status": job.get("status")},
+    )
+    pipeline = build_pipeline(config, store)
+    context = pipeline.run(args.job_id)
+    _print_summary(args.job_id, context, store)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    config = get_config()
+    from app.agents import JobStore
+
+    store = JobStore(config.paths.jobs_db)
+    if args.job_id:
+        job = store.get_job(args.job_id)
+        print(json.dumps(job, indent=2))
+        print("\nstages:")
+        markers = {"COMPLETED": "+", "FAILED": "x", "RUNNING": ">", "PENDING": " ", "SKIPPED": "-"}
+        for row in store.stage_report(args.job_id):
+            marker = markers.get(str(row["status"]), "?")
+            print(f"  [{marker}] {row['stage']:<20} {row['status']:<10} attempts={row['attempts']} {row['error'] or ''}")
+        return 0
+    jobs = store.list_jobs(limit=args.limit)
+    if not jobs:
+        print("no jobs yet - run: python main.py run --topic \"...\"")
+        return 0
+    print(f"{'job_id':<22} {'status':<10} {'stage':<18} topic")
+    for job in jobs:
+        print(f"{job['job_id']:<22} {job['status']:<10} {str(job['current_stage']):<18} {job['seed_topic']}")
+    return 0
+
+
+def cmd_doctor(_args: argparse.Namespace) -> int:
+    from app.bootstrap import ensure_providers
+
+    ensure_providers()
+    config = get_config()
+    print(f"{'check':<28} {'state':<8} detail")
+    print("-" * 78)
+
+    def report(name: str, ok: bool, detail: str) -> None:
+        print(f"{name:<28} {'OK' if ok else 'FAIL':<8} {detail}")
+
+    import platform
+
+    report("python", True, f"{platform.python_version()} on {platform.system()}")
+    report("ffmpeg", *_ffmpeg_health())
+    report("ffprobe", *_ffprobe_health())
+    report("gpu", *_gpu_health())
+
+    from app.core.providers.registry import available, describe
+
+    for capability in Capability:
+        chosen = getattr(config.providers, capability.value)
+        names = available(capability)
+        ok = chosen in names
+        report(f"provider {capability.value}", ok, f"selected={chosen!r} available={','.join(names) or 'none'}")
+
+    try:
+        from app.video_generation import build_compute_backend
+
+        compute = build_compute_backend(config.compute)
+        caps = compute.capabilities()
+        report("compute", not caps.gpu, f"{compute.provider.value}: {caps.notes}")
+    except FactoryError as exc:
+        report("compute", False, str(exc))
+
+    for info in describe(Capability.VIDEO):
+        if info.name in {"ltx", "hunyuan", "wan"}:
+            print(f"{'  video backend ' + info.name:<28} {'PHASE2':<8} {info.description}")
+
+    print("-" * 78)
+    print(f"data dir: {config.paths.data_root}")
+    print(f"jobs db : {config.paths.jobs_db}")
+    print(f"config fingerprint: {config.fingerprint}")
+    return 0
+
+
+def cmd_providers(_args: argparse.Namespace) -> int:
+    from app.bootstrap import ensure_providers
+    from app.core.providers.registry import describe
+
+    ensure_providers()
+    print("Registered providers (capability -> implementations):")
+    print()
+    for capability in Capability:
+        infos = describe(capability)
+        selected = getattr(get_config().providers, capability.value)
+        print(f"{capability.value:>12}:")
+        for info in infos:
+            marker = "*" if info.name == selected else " "
+            print(f"  {marker} {info.name:<16} {info.description}")
+        if not infos:
+            print("  (none registered)")
+    return 0
+
+
+def cmd_mock_pipeline(args: argparse.Namespace) -> int:
+    config = load_config(
+        env={
+            "YAF_LLM_PROVIDER": "mock",
+            "YAF_RESEARCH_PROVIDER": "mock",
+            "YAF_TTS_PROVIDER": "mock",
+            "YAF_IMAGE_PROVIDER": "mock",
+            "YAF_VIDEO_PROVIDER": "mock",
+            "YAF_MUSIC_PROVIDER": "mock",
+            "YAF_PUBLISHING_PROVIDER": "mock",
+            "YAF_ANALYTICS_PROVIDER": "mock",
+        },
+        dotenv=False,
+    )
+    set_config(config)
+    args.topic = args.topic or "how AI video generation actually works"
+    args.job_id = None
+    args.name = "mock-pipeline"
+    return cmd_run(args)
+
+
+def _print_summary(job_id: str, context, store) -> None:
+    job = store.get_job(job_id)
+    print()
+    print("=" * 78)
+    print(f"job {job_id}: {job['status']}")
+    if context.final_video:
+        info = context.final_video
+        print(f"  video   : {info.path}")
+        print(f"           {info.width}x{info.height} @ {info.fps}fps, {info.duration_seconds:.2f}s, "
+              f"{info.video_codec}/{info.audio_codec}, {info.size_bytes / 1e6:.2f} MB")
+    if context.narration:
+        print(f"  audio   : {context.narration.audio_path} ({context.narration.duration_seconds:.2f}s)")
+    if context.captions:
+        print(f"  captions: {context.captions.srt_path} ({len(context.captions.cues)} cues)")
+    if context.thumbnail:
+        print(f"  thumb   : {context.thumbnail.path}")
+    if context.music:
+        print(f"  music   : {context.music.track_path} [{context.music.license.value}]")
+    if context.metadata:
+        print(f"  title   : {context.metadata.title}")
+        print(f"  privacy : {context.metadata.privacy}")
+    if context.quality:
+        report = context.quality
+        print(f"  quality : {'PASS' if report.passed else 'FAIL'} (score {report.score:.2f}, "
+              f"{len(report.checks)} checks, {len(report.blockers)} blockers, {len(report.warnings)} warnings)")
+    print(f"  renders : {get_config().paths.renders}")
+    print("=" * 78)
+
+
+def _ffmpeg_health() -> tuple[bool, str]:
+    from app.core.ffmpeg import ffmpeg_path
+
+    path = ffmpeg_path()
+    if not path:
+        return False, "not found - install ffmpeg or pip install imageio-ffmpeg"
+    try:
+        import subprocess
+
+        out = subprocess.run([path, "-version"], capture_output=True, text=True, timeout=30, check=False)
+        return True, out.stdout.splitlines()[0].strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+
+
+def _ffprobe_health() -> tuple[bool, str]:
+    from app.core.ffmpeg import ffprobe_path
+
+    path = ffprobe_path()
+    return (bool(path), path or "not found")
+
+
+def _gpu_health() -> tuple[bool, str]:
+    from app.video_generation.compute import _nvidia_smi
+
+    count, vram = _nvidia_smi()
+    if count:
+        return True, f"{count} GPU(s), {vram}GB VRAM"
+    return False, "no NVIDIA GPU (expected in Phase 1; CPU-only pipeline)"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="main.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="run a new pipeline job")
+    run.add_argument("--topic", required=True, help="seed topic for discovery")
+    run.add_argument("--name", default="short", help="job name label")
+    run.add_argument("--job-id", default=None, help="reuse an existing job id")
+    run.set_defaults(func=cmd_run)
+
+    resume = sub.add_parser("resume", help="resume a failed/interrupted job")
+    resume.add_argument("job_id")
+    resume.set_defaults(func=cmd_resume)
+
+    status = sub.add_parser("status", help="show job(s) and stage states")
+    status.add_argument("job_id", nargs="?", default=None)
+    status.add_argument("--limit", type=int, default=25)
+    status.set_defaults(func=cmd_status)
+
+    doctor = sub.add_parser("doctor", help="environment and provider health report")
+    doctor.set_defaults(func=cmd_doctor)
+
+    providers = sub.add_parser("providers", help="list registered providers")
+    providers.set_defaults(func=cmd_providers)
+
+    mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
+    mock.add_argument("--topic", default=None)
+    mock.set_defaults(func=cmd_mock_pipeline)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args_ns = build_parser().parse_args(argv)
+    config = load_config()
+    configure_logging(level=config.app.log_level, fmt=config.app.log_format)
+    set_config(config)
+    try:
+        return int(args_ns.func(args_ns) or 0)
+    except FactoryError as exc:
+        _logger.error("command failed", extra={"error": str(exc), "type": type(exc).__name__})
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

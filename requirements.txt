@@ -1,0 +1,23 @@
+# =============================================================================
+# youtube-ai-factory - Phase 1 runtime dependencies
+#
+# Rules: CPU-only, no model weights, no paid APIs, no GPU libraries.
+# Everything here installs on a plain Python 3.11+ virtualenv in seconds.
+# =============================================================================
+
+# --- Core (already present in most studios, pinned loosely) ------------------
+pydantic>=2.5,<3
+PyYAML>=6.0
+python-dotenv>=1.0
+requests>=2.31
+
+# --- Media I/O (lightweight, no torch) ---------------------------------------
+Pillow>=10.0
+numpy>=1.24
+
+# --- Testing / quality -------------------------------------------------------
+pytest>=8.0
+pytest-timeout>=2.2
+
+# --- FFmpeg fallback binary (used only if the system has no ffmpeg) ----------
+imageio-ffmpeg>=0.4.9

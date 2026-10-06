@@ -1,0 +1,54 @@
+# =============================================================================
+# youtube-ai-factory - OPTIONAL dependencies
+#
+# Install only what you actually enable. Nothing here is needed for Phase 1.
+#   pip install -r requirements-optional.txt
+#   pip install "youtube-ai-factory[extras]"   (equivalent, if packaged)
+# =============================================================================
+
+# --- Video diffusion backends (PHASE 2+, require GPU + multi-GB weights) -----
+# All three are driven through the same VideoProvider interface, so switching
+# between them is a one-line config change (see docs/ARCHITECTURE.md).
+# torch>=2.2                      # match your CUDA build
+# diffusers>=0.30                 # LTX-Video / HunyuanVideo / Wan2.1 pipelines
+# accelerate>=0.30
+# sentencepiece
+# protobuf
+# einops
+# imageio-ffmpeg
+#
+# LTX-Video:     diffusers>=0.30  (LTXPipeline, LTXVideoConditionPipeline)
+# HunyuanVideo:  diffusers>=0.30  (HunyuanVideoPipeline) or Tencent HunyuanVideo repo
+# Wan2.1:        diffusers>=0.30  (WanPipeline) or Wan2.1 official repo
+# ComfyUI:       custom nodes are the recommended LTX/Hunyuan/Wan runtime
+
+# --- Hosted video-generation APIs (token required, ₹0 tiers where offered) ---
+# fal-client
+# replicate
+
+# --- LLM providers (free tiers available) ------------------------------------
+# openai>=1.40                    # YAF_LLM_PROVIDER=openai
+# anthropic>=0.34                # YAF_LLM_PROVIDER=anthropic
+# google-generativeai>=0.8        # YAF_LLM_PROVIDER=gemini
+# groq                            # YAF_LLM_PROVIDER=groq (free tier, fast)
+
+# --- TTS ---------------------------------------------------------------------
+# piper-tts>=1.2                 # YAF_TTS_PROVIDER=piper (local, offline, free)
+# elevenlabs>=1.0                 # YAF_TTS_PROVIDER=elevenlabs (free tier)
+# gTTS                           # YAF_TTS_PROVIDER=gtts (needs network, free)
+
+# --- Captions / transcription (Phase 2, run offline on CPU) ------------------
+# faster-whisper>=1.0            # word-level timestamps for burned-in captions
+
+# --- YouTube publishing + analytics (Phase 3) -------------------------------
+# google-api-python-client>=2.130
+# google-auth>=2.30
+# google-auth-oauthlib>=1.2
+
+# --- Compute providers (remote GPU notebooks) --------------------------------
+# kaggle>=1.6                    # YAF_COMPUTE_PROVIDER=kaggle
+# lightning                      # already present inside Lightning AI Studios
+
+# --- Lint / typing -----------------------------------------------------------
+# ruff>=0.5
+# mypy>=1.10

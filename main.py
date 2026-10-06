@@ -37,6 +37,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     config = get_config()
     from app.agents import JobStore, build_pipeline
 
+    if args.stop_after:
+        config.pipeline.stop_after = args.stop_after
     store = JobStore(config.paths.jobs_db)
     job_id = args.job_id or new_id("job")
     if args.job_id:
@@ -58,7 +60,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             ),
         )
     pipeline = build_pipeline(config, store)
-    context = pipeline.run(job_id)
+    context = pipeline.run(job_id, stop_after=None)  # stop_after comes from config
     _print_summary(job_id, context, store)
     return 0
 
@@ -77,6 +79,33 @@ def cmd_resume(args: argparse.Namespace) -> int:
     pipeline = build_pipeline(config, store)
     context = pipeline.run(args.job_id)
     _print_summary(args.job_id, context, store)
+    return 0
+
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    """Scan free public feeds and rank candidate seed topics."""
+    from app.agents.topic_discovery import rank_trending_seeds, research_topic_seeds
+    from app.analytics import build_analytics_store
+    from app.core.config import get_config
+
+    config = get_config()
+    prior: dict[str, float] = {}
+    try:
+        prior = build_analytics_store(config).topic_performance()
+    except Exception as exc:  # noqa: BLE001 - best-effort priors
+        _logger.warning("analytics priors unavailable", extra={"error": str(exc)})
+    scan = research_topic_seeds(config, window_days=args.window_days, max_topics=args.limit)
+    ranked = rank_trending_seeds(scan, prior)
+    if not ranked:
+        print("no topics discovered (check network / feeds)")
+        return 1
+    print(f"trend scan @ {scan.scanned_at} | feeds={scan.feeds_scanned} | entries={scan.entries_seen}")
+    print()
+    for index, (topic, score, rationale) in enumerate(ranked, 1):
+        print(f"{index:2d}. {score:0.3f}  {topic}")
+        print(f"      {rationale}")
+    if args.json:
+        print(json.dumps([t for t, _, _ in ranked], indent=None))
     return 0
 
 
@@ -187,6 +216,7 @@ def cmd_mock_pipeline(args: argparse.Namespace) -> int:
     args.topic = args.topic or "how AI video generation actually works"
     args.job_id = None
     args.name = "mock-pipeline"
+    args.stop_after = ""
     return cmd_run(args)
 
 
@@ -258,11 +288,18 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--topic", required=True, help="seed topic for discovery")
     run.add_argument("--name", default="short", help="job name label")
     run.add_argument("--job-id", default=None, help="reuse an existing job id")
+    run.add_argument("--stop-after", default="", help="stop after the named stage (see providers)")
     run.set_defaults(func=cmd_run)
 
     resume = sub.add_parser("resume", help="resume a failed/interrupted job")
     resume.add_argument("job_id")
     resume.set_defaults(func=cmd_resume)
+
+    discover = sub.add_parser("discover", help="scan free feeds and rank seed topics")
+    discover.add_argument("--window-days", type=int, default=7)
+    discover.add_argument("--limit", type=int, default=10)
+    discover.add_argument("--json", action="store_true")
+    discover.set_defaults(func=cmd_discover)
 
     status = sub.add_parser("status", help="show job(s) and stage states")
     status.add_argument("job_id", nargs="?", default=None)

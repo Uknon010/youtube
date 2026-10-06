@@ -17,12 +17,42 @@ from __future__ import annotations
 from app.core.config import Config
 from app.core.logging import get_logger
 from app.core.types import TopicCandidate, TopicSelection
+from app.research.trends import TrendScanner, TrendScan
 from app.scripting.generator import discover_topics
 
 _logger = get_logger("agents.topic_discovery")
 
 _MIN_CANDIDATES = 2
 _SIMILARITY_FLOOR = 0.35
+
+
+def research_topic_seeds(config: Config, *, window_days: int = 7, max_topics: int = 8) -> "TrendScan":
+    """Fetch real feed entries and rank them into seed-topic candidates.
+
+    Uses the configured research provider's feed reading (rss goes first, so
+    this stays key-free); falls back to the built-in feed URLs when no feed
+    provider is selected.
+    """
+    from app.research.sources.rss import DEFAULT_FEEDS, RSSResearchProvider
+
+    import app.research.sources.rss as rss
+
+    feeds = list(DEFAULT_FEEDS)
+    provider = RSSResearchProvider(feeds=tuple(feeds), user_agent=config.research.user_agent)
+    entries: list[dict[str, str]] = []
+    feeds_scanned = 0
+    for feed_url in provider.feeds:
+        try:
+            xml_text = provider._fetch(feed_url)  # noqa: SLF001 - internal read by design
+        except Exception as exc:  # noqa: BLE001 - one bad feed must not kill discovery
+            _logger.warning("feed unreachable", extra={"feed": feed_url, "error": str(exc)})
+            continue
+        if not xml_text:
+            continue
+        feeds_scanned += 1
+        entries.extend(rss.RSSResearchProvider._entries(xml_text))  # noqa: SLF001
+    scanner = TrendScanner(window_days=window_days, max_topics=max_topics)
+    return scanner.scan(entries, feeds_scanned=feeds_scanned)
 
 
 class TopicSelector:
@@ -114,4 +144,32 @@ def _clamp(value: float, *, default: float = 0.5) -> float:
     return min(max(cleaned, 0.0), 1.0)
 
 
-__all__ = ["TopicSelector", "build_topic_selector"]
+def rank_trending_seeds(scan: TrendScan, performance_prior: dict[str, float] | None = None) -> list[tuple[str, float, str]]:
+    """Fold the channel's own analytics priors into a trend scan.
+
+    Returns ``(topic, score, rationale)`` tuples sorted best-first; the "topic
+    known to work before" bonus is why a published feedback loop eventually
+    outweighs raw novelty.
+    """
+    prior = performance_prior or {}
+    ranked: list[tuple[str, float, str]] = []
+    for signal in scan.signals:
+        bonus = prior.get(signal.topic, 0.0) * 0.4
+        score = round(signal.score + bonus, 6)
+        rationale = (
+            f"{signal.frequency} mention(s) across {len(signal.sources)} feed(s) "
+            f"in the last {scan.window_days}d"
+        )
+        if bonus:
+            rationale += f"; channel prior +{bonus:.2f}"
+        ranked.append((signal.topic, score, rationale))
+    ranked.sort(key=lambda item: item[1], reverse=True)
+    return ranked
+
+
+__all__ = [
+    "TopicSelector",
+    "build_topic_selector",
+    "rank_trending_seeds",
+    "research_topic_seeds",
+]

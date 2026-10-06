@@ -102,15 +102,22 @@ class Pipeline:
             _logger.exception("pipeline crashed", extra={"job_id": job_id, "error": str(exc)})
             raise
 
-        self.store.set_job_status(job_id, JobStatus.COMPLETED)
-        _logger.info(
-            "pipeline complete",
-            extra={
-                "job_id": job_id,
-                "video": context.final_video.path if context.final_video else None,
-                "quality_passed": context.quality.passed if context.quality else None,
-            },
-        )
+        if stop is not None:
+            self.store.set_job_status(job_id, JobStatus.RUNNING)
+            _logger.info(
+                "pipeline stopped at requested stage; resume continues",
+                extra={"job_id": job_id, "stop_after": stop.value},
+            )
+        else:
+            self.store.set_job_status(job_id, JobStatus.COMPLETED)
+            _logger.info(
+                "pipeline complete",
+                extra={
+                    "job_id": job_id,
+                    "video": context.final_video.path if context.final_video else None,
+                    "quality_passed": context.quality.passed if context.quality else None,
+                },
+            )
         return context
 
     # ------------------------------------------------------------------ #
@@ -178,6 +185,28 @@ class Pipeline:
         return False
 
     # ------------------------------------------------------------------ #
+    # Artifact persistence helper (canonical data/ dirs, best-effort)
+    # ------------------------------------------------------------------ #
+    def _persist_artifact(self, kind: str, ctx: PipelineContext, filename: str, payload: object) -> Path | None:
+        """Write a stage artifact under ``data/<kind>/<job_id>/`` for audit.
+
+        Best-effort: a disk hiccup must never fail the stage, but artifacts are
+        the audit trail that lets you trace any video back to its script,
+        sources, and licence evidence.
+        """
+        try:
+            base = getattr(self.config.paths, kind)
+            target = base / ctx.job_id / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            import json
+
+            target.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+            return target
+        except Exception as exc:  # noqa: BLE001 - deliberately best-effort
+            _logger.warning("artifact persist failed", extra={"kind": kind, "error": str(exc)})
+            return None
+
+    # ------------------------------------------------------------------ #
     # Stage handlers (ctx -> outputs)
     # ------------------------------------------------------------------ #
     def _stage_topic_discovery(self, ctx: PipelineContext) -> dict[str, object]:
@@ -192,6 +221,9 @@ class Pipeline:
         llm = get_typed(Capability.LLM, self.config.providers.llm, object)
         selector = TopicSelector(llm, self.config, prior)
         selection = selector.discover(ctx.seed_topic)
+        self._persist_artifact(
+            "raw", ctx, "topic_selection.json", selection.to_dict()
+        )
         return {"selection": selection}
 
     def _stage_research(self, ctx: PipelineContext) -> dict[str, object]:
@@ -209,6 +241,7 @@ class Pipeline:
             raise StageFailedError("scripting", "research bundle missing")
         generator = build_script_generator(self.config)
         script = generator.generate(ctx.research)
+        self._persist_artifact("scripts", ctx, "script.json", script.to_dict())
         return {"script": script}
 
     def _stage_storyboard(self, ctx: PipelineContext) -> dict[str, object]:
@@ -220,6 +253,7 @@ class Pipeline:
             raise StageFailedError("storyboard", "narration missing (voice must run first)")
         builder = build_storyboard_builder(self.config)
         storyboard = builder.build(ctx.script, ctx.narration)
+        self._persist_artifact("storyboards", ctx, "storyboard.json", storyboard.to_dict())
         return {"storyboard": storyboard}
 
     def _stage_voice(self, ctx: PipelineContext) -> dict[str, object]:
@@ -302,6 +336,7 @@ class Pipeline:
             research=ctx.research,
             thumbnail=ctx.thumbnail,
         )
+        self._persist_artifact("published", ctx, "metadata.json", metadata.to_dict())
         return {"metadata": metadata}
 
     def _stage_editing(self, ctx: PipelineContext) -> dict[str, object]:
@@ -354,6 +389,7 @@ class Pipeline:
             metadata=ctx.metadata,
             editor_provider=self.config.providers.editor,
         )
+        self._persist_artifact("published", ctx, "quality_report.json", report.to_dict())
         outputs: dict[str, object] = {"quality": report, "final_video": video}
         if self.config.quality.fail_on_blocker and not report.passed:
             failed = ", ".join(check.name for check in report.blockers) or "score below threshold"

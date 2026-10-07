@@ -195,6 +195,19 @@ class PipelineSection:
     seed: int | None = None
 
 
+@dataclass(slots=True)
+class TtsSection:
+    """Narration voice settings, independent of the TTS provider.
+
+    ``voice_id`` must be one the active provider lists (mock-narrator,
+    en_US-lessac-medium, ...). Speed/pitch are 1.0-normalised multipliers.
+    """
+
+    voice_id: str = ""
+    speed: float = 1.0
+    pitch: float = 1.0
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     """Fully resolved application configuration.
@@ -209,6 +222,7 @@ class Config:
     media: MediaSection = field(default_factory=MediaSection)
     quality: QualitySection = field(default_factory=QualitySection)
     research: ResearchSection = field(default_factory=ResearchSection)
+    tts: TtsSection = field(default_factory=TtsSection)
     youtube: YouTubeSection = field(default_factory=YouTubeSection)
     pipeline: PipelineSection = field(default_factory=PipelineSection)
     paths: Paths = field(default_factory=lambda: Paths.build())
@@ -414,6 +428,7 @@ SECTIONS: dict[str, type] = {
     "media": MediaSection,
     "quality": QualitySection,
     "research": ResearchSection,
+    "tts": TtsSection,
     "youtube": YouTubeSection,
     "pipeline": PipelineSection,
 }

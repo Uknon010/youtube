@@ -396,3 +396,32 @@ def test_topic_priority_gates_on_safety() -> None:
     unsafe = TopicCandidate(title="t", angle="a", safety_score=0.3, novelty_score=1.0, demand_score=1.0, feasibility_score=1.0)
     assert unsafe.priority == 0.0
     assert safe.priority > 0.0
+
+# --------------------------------------------------------------------------- #
+# TTS config wiring
+# --------------------------------------------------------------------------- #
+def test_tts_config_selects_voice_and_speed(config, tmp_path: Path) -> None:
+    from app.core.providers.base import VoiceSpec
+    from app.voice import build_voice_service
+
+    config.tts.voice_id = "mock-narrator-deep"
+    config.tts.speed = 1.4
+    service = build_voice_service(config)
+    narration = service.narrate(make_script(), output_path=tmp_path / "voice.wav")
+    assert narration.voice_id == "mock-narrator-deep"
+    # faster speech -> shorter total narration for the same script
+    fast = narration.duration_seconds
+    config.tts.speed = 0.8
+    slow = build_voice_service(config).narrate(
+        make_script(), output_path=tmp_path / "voice_slow.wav"
+    ).duration_seconds
+    assert fast < slow
+
+
+def test_tts_config_unknown_voice_falls_back(config, tmp_path: Path) -> None:
+    from app.voice import build_voice_service
+
+    config.tts.voice_id = "no-such-voice"
+    service = build_voice_service(config)
+    narration = service.narrate(make_script(), output_path=tmp_path / "fallback.wav")
+    assert narration.voice_id  # still produced audio with some default

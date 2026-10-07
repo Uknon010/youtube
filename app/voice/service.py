@@ -54,6 +54,8 @@ class VoiceService:
                     text=beat.narration,
                     output_path=segment_path,
                     voice=voice,
+                    speed=self.config.tts.speed,
+                    pitch=self.config.tts.pitch,
                     sample_rate=self.config.media.sample_rate,
                 )
             )
@@ -88,14 +90,15 @@ class VoiceService:
 
     # -- internals ---------------------------------------------------------- #
     def _resolve_voice(self, voice_id: str | None) -> VoiceSpec:
-        wanted = voice_id or DEFAULT_VOICE
+        """Voice precedence: explicit arg > config YAF_TTS_VOICE_ID > provider default."""
+        wanted = voice_id or self.config.tts.voice_id or DEFAULT_VOICE
         available = {spec.voice_id: spec for spec in self.tts.list_voices()}
         if wanted in available:
             return available[wanted]
         first = self.tts.list_voices()
         if first:
             _logger.warning(
-                "requested voice unavailable, using default",
+                "requested voice unavailable, using provider default",
                 extra={"requested": wanted, "provider": self.tts.name},
             )
             return first[0]

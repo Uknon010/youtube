@@ -280,6 +280,42 @@ def _gpu_health() -> tuple[bool, str]:
     return False, "no NVIDIA GPU (expected in Phase 1; CPU-only pipeline)"
 
 
+def cmd_auto(args: argparse.Namespace) -> int:
+    """Fully autonomous run: discover topics, select the best, produce videos."""
+    from app.agents import JobStore
+    from app.agents.auto import run_auto_topics, select_auto_topics
+
+    config = get_config()
+    if args.stop_after:
+        config.pipeline.stop_after = args.stop_after
+    config.paths.ensure()
+    store = JobStore(config.paths.jobs_db)
+    topics = select_auto_topics(
+        config,
+        store,
+        count=args.count,
+        window_days=args.window_days,
+    )
+    if not topics:
+        print("no topics selected (feeds unreachable and nothing new to cover)")
+        return 1
+    print("selected topics:")
+    for topic in topics:
+        print(f"  [{topic.source:>9}] {topic.topic}")
+        print(f"              {topic.rationale}")
+    print()
+    results = run_auto_topics(config, store, topics)
+    succeeded = 0
+    for job_id, topic, context in results:
+        if context is not None:
+            succeeded += 1
+            print(f"  done: {job_id} <- {topic}")
+        else:
+            print(f"  FAILED: {job_id} <- {topic} (see: python main.py status {job_id})")
+    print(f"\n{succeeded}/{len(results)} auto jobs completed")
+    return 0 if succeeded else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="main.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -300,6 +336,15 @@ def build_parser() -> argparse.ArgumentParser:
     discover.add_argument("--limit", type=int, default=10)
     discover.add_argument("--json", action="store_true")
     discover.set_defaults(func=cmd_discover)
+
+    auto = sub.add_parser(
+        "auto",
+        help="fully autonomous: discover topics, pick the best, produce videos",
+    )
+    auto.add_argument("--count", type=int, default=2, help="how many topics to produce")
+    auto.add_argument("--window-days", type=int, default=7)
+    auto.add_argument("--stop-after", default="", help="stop after the named stage")
+    auto.set_defaults(func=cmd_auto)
 
     status = sub.add_parser("status", help="show job(s) and stage states")
     status.add_argument("job_id", nargs="?", default=None)

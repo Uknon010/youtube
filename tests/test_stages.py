@@ -425,3 +425,58 @@ def test_tts_config_unknown_voice_falls_back(config, tmp_path: Path) -> None:
     service = build_voice_service(config)
     narration = service.narrate(make_script(), output_path=tmp_path / "fallback.wav")
     assert narration.voice_id  # still produced audio with some default
+
+
+# --------------------------------------------------------------------------- #
+# silence-ratio quality gate
+# --------------------------------------------------------------------------- #
+def test_quality_runner_flags_excessive_silence(config) -> None:
+    from app.quality import build_quality_runner
+
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=MediaInfo(
+            path="/tmp/x.mp4", duration_seconds=40.0, width=1080, height=1920,
+            fps=30.0, has_video=True, has_audio=True, video_codec="h264", audio_codec="aac",
+        ),
+        narration=None,
+        script=None,
+        storyboard=None,
+        captions=None,
+        music=None,
+        thumbnail=None,
+        metadata=None,
+        audio_silence_ratio=0.6,
+    )
+    names = {check.name: check for check in report.checks}
+    assert "audio_silence_ratio" in names
+    assert not names["audio_silence_ratio"].passed
+    assert names["audio_silence_ratio"].severity == "warning"
+
+
+def test_quality_runner_silence_none_adds_no_check(config) -> None:
+    from app.quality import build_quality_runner
+
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=MediaInfo(path="/tmp/x.mp4", duration_seconds=40.0, width=1080, height=1920, fps=30.0),
+        narration=None, script=None, storyboard=None, captions=None, music=None,
+        thumbnail=None, metadata=None, audio_silence_ratio=None,
+    )
+    assert all(check.name != "audio_silence_ratio" for check in report.checks)
+
+
+def test_quality_runner_accepts_small_silence(config) -> None:
+    from app.quality import build_quality_runner
+
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=MediaInfo(
+            path="/tmp/x.mp4", duration_seconds=40.0, width=1080, height=1920,
+            fps=30.0, has_video=True, has_audio=True,
+        ),
+        narration=None, script=None, storyboard=None, captions=None, music=None,
+        thumbnail=None, metadata=None, audio_silence_ratio=0.02,
+    )
+    check = next(c for c in report.checks if c.name == "audio_silence_ratio")
+    assert check.passed

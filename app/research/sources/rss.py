@@ -120,7 +120,7 @@ class RSSResearchProvider(ResearchProvider):
                 {
                     "title": item.findtext("title") or "",
                     "link": item.findtext("link") or "",
-                    "summary": item.findtext("description") or "",
+                    "summary": RSSResearchProvider._description(item),
                     "published": RSSResearchProvider._date(item.findtext("pubDate")),
                 }
             )
@@ -135,6 +135,26 @@ class RSSResearchProvider(ResearchProvider):
                 }
             )
         return entries
+
+    @staticmethod
+    def _description(item) -> str:
+        """Feed descriptions may be plain text, CDATA-wrapped HTML, or nested XML.
+
+        ``findtext`` returns "" when the description element contains child
+        tags (common in the wild), so fall back to serialising the element's
+        inner content and letting ``strip_html`` clean it up.
+        """
+        direct = item.findtext("description") or ""
+        if direct.strip():
+            return direct
+        element = item.find("description")
+        if element is None:
+            return ""
+        import xml.etree.ElementTree as ET
+
+        return "".join(
+            part for part in [element.text or "", *(ET.tostring(child, encoding="unicode") for child in element)]
+        )
 
     @staticmethod
     def _date(value: str | None) -> str:

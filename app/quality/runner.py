@@ -53,6 +53,7 @@ class QualityRunner:
         thumbnail: Thumbnail | None,
         metadata: VideoMetadata | None,
         editor_provider: str = "ffmpeg",
+        audio_silence_ratio: float | None = None,
     ) -> QualityReport:
         checks: list[CheckResult] = []
         checks.extend(self._media_checks(video, editor_provider))
@@ -63,6 +64,7 @@ class QualityRunner:
         checks.extend(self._music_checks(music))
         checks.extend(self._thumbnail_checks(thumbnail))
         checks.extend(self._metadata_checks(metadata))
+        checks.extend(self._silence_checks(audio_silence_ratio))
 
         blockers = [c for c in checks if not c.passed and c.severity == "blocker"]
         warnings = [c for c in checks if not c.passed and c.severity == "warning"]
@@ -162,6 +164,29 @@ class QualityRunner:
                 )
             )
         return checks
+
+    def _silence_checks(self, ratio: float | None) -> list[CheckResult]:
+        """Dead-air gate: too much silence means a pacing or TTS bug.
+
+        The ratio is measured by the editor (ffmpeg silencedetect) and is
+        optional because the mock editor and probes without audio skip it.
+        Warning severity: a silent stretch is a quality problem worth fixing,
+        not a reason to discard an otherwise good render.
+        """
+        if ratio is None:
+            return []
+        limit = self.config.quality.max_silence_ratio
+        return [
+            CheckResult(
+                name="audio_silence_ratio",
+                passed=0.0 <= ratio <= limit,
+                severity="warning",
+                message=f"{ratio:.0%} of the audio is silent (limit {limit:.0%})",
+                measured=round(ratio, 3),
+                expected=f"<={limit}",
+                suggestion="trim gaps between beats or raise narration speed",
+            )
+        ]
 
     def _narration_checks(self, narration: Narration | None) -> list[CheckResult]:
         if narration is None:

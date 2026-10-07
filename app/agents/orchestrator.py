@@ -377,6 +377,12 @@ class Pipeline:
                 "audio_mean_volume_db": loudness.get("integrated_lufs"),
                 "audio_peak_db": loudness.get("true_peak_db"),
             })
+        silence_ratio: float | None = None
+        if self.config.providers.editor == "ffmpeg" and hasattr(editor, "silence_ratio"):
+            try:
+                silence_ratio = editor.silence_ratio(Path(video.path))
+            except Exception as exc:  # noqa: BLE001 - measurement is best-effort
+                _logger.warning("silence measurement failed", extra={"error": str(exc)})
         runner = build_quality_runner(self.config)
         report = runner.run(
             video=video,
@@ -388,6 +394,7 @@ class Pipeline:
             thumbnail=ctx.thumbnail,
             metadata=ctx.metadata,
             editor_provider=self.config.providers.editor,
+            audio_silence_ratio=silence_ratio,
         )
         self._persist_artifact("published", ctx, "quality_report.json", report.to_dict())
         outputs: dict[str, object] = {"quality": report, "final_video": video}

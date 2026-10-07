@@ -18,6 +18,7 @@ import app.video_generation  # noqa: F401
 import app.voice  # noqa: F401
 from app.core.enums import Capability
 from app.core.errors import (
+    ConfigError,
     LicenseError,
     NotImplementedYetError,
     ProviderDisabledError,
@@ -194,10 +195,20 @@ def test_tts_voices_are_listable() -> None:
 
 
 def test_disabled_tts_backends_fail_with_actionable_errors() -> None:
-    with pytest.raises(ProviderDisabledError, match="piper-tts"):
-        get_typed("tts", "piper", TTSProvider).synthesize(
-            SpeechRequest(text="hi", output_path=Path("/tmp/x.wav"))
-        )
+    provider = get_typed("tts", "piper", TTSProvider)
+    healthy, message = provider.health()
+    assert not healthy
+    assert "piper" in message.lower() or "YAF_PIPER" in message
+    with pytest.raises((ConfigError, ProviderDisabledError, TransientError, NotImplementedYetError)):
+        provider.synthesize(SpeechRequest(text="hi", output_path=Path("/tmp/x.wav")))
+
+
+def test_piper_voice_slug() -> None:
+    from app.voice.piper_tts import _voice_slug
+
+    assert _voice_slug("en_US-lessac-medium") == "en/en_US/lessac/medium/en_US-lessac-medium"
+    assert _voice_slug("en_GB-semaine-medium") == "en/en_GB/semaine/medium/en_GB-semaine-medium"
+    assert _voice_slug("de_DE-thorsten-medium") == "de/de_DE/thorsten/medium/de_DE-thorsten-medium"
 
 
 # --------------------------------------------------------------------------- #

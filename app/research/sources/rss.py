@@ -28,7 +28,7 @@ _logger = get_logger("research.rss")
 
 DEFAULT_FEEDS: tuple[str, ...] = (
     "https://hnrss.org/newest?q=AI+video+generation&count=25",
-    "https://export.arxiv.org/rss/cs.CV",
+    "https://export.arxiv.org/rss/cs.CV?0",
 )
 
 _TAG_RE = re.compile(r"<[^>]+>")

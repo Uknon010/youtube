@@ -26,9 +26,10 @@ _logger = get_logger("research.trends")
 
 DEFAULT_TREND_FEEDS: tuple[str, ...] = (
     "https://hnrss.org/frontpage?count=40",
-    "https://hnrss.org/newest?q=AI&count=40",
-    "https://export.arxiv.org/rss/cs.CV",
-    "https://export.arxiv.org/rss/cs.CL",
+    "https://hnrss.org/newest?count=50&q=ai",
+    "https://hnrss.org/newest?count=50&q=video",
+    "https://export.arxiv.org/rss/cs.CV?0",
+    "https://export.arxiv.org/rss/cs.CL?0",
 )
 
 _WHITELIST = (

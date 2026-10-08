@@ -25,6 +25,8 @@ cp .env.example .env                 # optional: every value has a safe default
 
 python main.py mock-pipeline         # offline end-to-end demo (no network, no GPU)
 python main.py run --topic "why local-first AI pipelines win"
+python main.py auto --count 2        # fully autonomous: discover -> select -> produce
+python main.py discover              # just scan free feeds and rank candidate topics
 python main.py status                # job + per-stage state
 python main.py doctor               # environment + provider health report
 ```
@@ -34,6 +36,25 @@ FFmpeg is the only system dependency:
 ```bash
 sudo apt-get install -y ffmpeg       # or: pip install imageio-ffmpeg (wheel fallback)
 ```
+
+### Real neural narration, still free (optional)
+
+Piper is a local, MIT-licensed, CPU-only neural TTS. Voices (~60MB) are fetched
+once and never automatically - you opt in explicitly:
+
+```bash
+pip install piper-tts
+mkdir -p data/assets/voices/en_US-lessac-medium
+curl -sL -o data/assets/voices/en_US-lessac-medium/en_US-lessac-medium.onnx \
+  "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx"
+curl -sL -o data/assets/voices/en_US-lessac-medium/en_US-lessac-medium.onnx.json \
+  "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json"
+
+YAF_TTS_PROVIDER=piper python main.py run --topic "..."   # real speech narration
+```
+
+Voice and pacing are configurable: `YAF_TTS_VOICE_ID`, `YAF_TTS_SPEED`,
+`YAF_TTS_PITCH` (see `.env.example`).
 
 ## What Phase 1 does
 
@@ -45,13 +66,22 @@ sudo apt-get install -y ffmpeg       # or: pip install imageio-ffmpeg (wheel fal
 - **Produces a real video.** The mock pipeline renders an actual 1080x1920
   H.264/AAC MP4 with synced captions (SRT + VTT), a thumbnail, and upload
   metadata. It is not production content - it is proof that the machine works.
+- **Runs autonomously.** `python main.py auto` scans free public feeds
+  (Hacker News, arXiv), ranks candidate topics by recency-weighted frequency
+  blended with the channel's own analytics priors, skips anything too similar
+  to a previously produced topic, and runs the full pipeline for the top N -
+  falling back to a built-in evergreen list when offline. One failed topic
+  never stops the batch.
 - **Persists everything.** Jobs and stage outputs live in SQLite
-  (`jobs/jobs.db`). A crashed job resumes from the last completed stage:
+  (`jobs/jobs.db`), and every stage artifact is written to the canonical
+  `data/` tree (`scripts/`, `storyboards/`, `raw/`, `published/`) for audit. A
+  crashed job resumes from the last completed stage:
   `python main.py resume <job_id>`.
 - **Enforces the content rules in code.** Research sources carry licences and
-  non-permissive ones are dropped before the script stage; a n-gram overlap
+  non-permissive ones are dropped before the script stage; an n-gram overlap
   guard rejects scripts that paraphrase sources; music must present auditable
-  licence evidence or the job fails.
+  licence evidence or the job fails; dead-air and loudness are measured on the
+  final render by the automated quality gate.
 
 ## What Phase 1 deliberately does not do
 
@@ -67,11 +97,12 @@ implementation task, not a redesign.
 app/
   core/            config, logging, errors, retry, paths, types
   core/providers/  ALL provider interfaces + the registry (the modularity seam)
-  agents/          job store (SQLite), orchestrator, topic selection
-  research/        sources: mock, Wikipedia (CC BY-SA), RSS
+  agents/          job store (SQLite), orchestrator, topic discovery,
+                   autonomous batch runner (discover -> select -> produce)
+  research/        sources: mock, Wikipedia (CC BY-SA), RSS; trend scanner
   scripting/       prompts, LLM-facing schemas, mock LLM, script generator
   storyboard/      beat -> shot mapping, narration-authoritative timing
-  voice/           mock TTS (+ Piper / ElevenLabs stubs), beat-aligned narration
+  voice/           mock + Piper (real neural) TTS, beat-aligned narration
   visuals/         mock image provider (+ SD15 / SDXL / ComfyUI stubs)
   video_generation/ mock + LTX + Hunyuan + Wan + hosted API, compute backends
   editing/         ffmpeg editor (multi-pass), music beds with licence gates
@@ -86,8 +117,9 @@ data/              raw/ research/ scripts/ storyboards/ audio/ assets/
                    renders/ thumbnails/ published/   (git-ignored artifacts)
 jobs/              jobs.db, analytics.db   (persistent pipeline state)
 scripts/           bootstrap.sh, verify_env.py
-tests/             unit + e2e (98 tests)
-main.py            CLI: run | resume | status | doctor | providers | mock-pipeline
+tests/             unit + e2e (146 tests, zero network required)
+main.py            CLI: run | resume | status | doctor | providers |
+                   discover | auto | mock-pipeline
 ```
 
 ## The provider seam (the important part)
@@ -125,21 +157,26 @@ incomplete one. Stage order in `app/core/enums.py` *is* the pipeline order.
 ## Testing
 
 ```bash
-python -m pytest tests/                 # 98 tests: unit + e2e mock pipeline
-python -m pytest tests/test_mock_pipeline.py -m e2e   # the full offline run
+python -m pytest tests/                 # 146 tests: unit + e2e, zero network
+python -m pytest tests/test_mock_pipeline.py          # the full offline renders
 ```
 
 e2e tests cover: a complete pipeline producing a real MP4, a mid-render crash
 resuming without redoing completed stages, analytics feedback reaching topic
-selection, and state persisting across store instances.
+selection, and state persisting across store instances. The autonomous flow has
+its own suite: novelty filtering, evergreen fallback, batch survival through a
+failing topic, and an offline evergreen run that renders to the quality gate.
 
 ## Phase 2+ roadmap
 
-1. **Real research** - flip `YAF_RESEARCH_PROVIDER=wikipedia` (CC BY-SA, no key)
-   and/or `rss`; both are implemented.
+1. **Real research** - flip `YAF_RESEARCH_PROVIDER=wikipedia` (CC BY-SA, no
+   key) and/or `rss`; both are implemented and covered by hermetic tests. The
+   `discover`/`auto` commands already use live RSS feeds for topic discovery.
 2. **Real LLM** - any OpenAI-compatible endpoint, Anthropic, Gemini, or Groq
    (free tier). Prompts and schemas are already in `app/scripting/prompts.py`.
-3. **Real TTS** - `piper` (local, CPU, free) or ElevenLabs free tier.
+3. **Real TTS** - done: `piper` is fully implemented and verified (local, CPU,
+   free); just set `YAF_TTS_PROVIDER=piper` and fetch one voice (see above).
+   ElevenLabs remains an optional hosted alternative.
 4. **Real visuals/video** - pick LTX / Hunyuan / Wan or a hosted API, add a GPU
    compute provider, then implement `load_pipeline()`/`generate()` in the
    matching class in `app/video_generation/backends.py`. Nothing else changes.

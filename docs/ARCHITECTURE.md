@@ -167,10 +167,66 @@ is unusable must fail here, never silently upload.
 
 ---
 
-## 10. What is deliberately unfinished
+## 10. Narration: Piper is real and local, weights are opt-in
 
-The diffusion backends (LTX, Hunyuan, Wan, hosted API), Piper/ElevenLabs TTS,
+**Decision.** The TTS capability has a fully working local neural backend
+(Piper: MIT-licensed, CPU-only, offline after one voice fetch). Voice weights
+(~60MB) are never downloaded automatically: the provider refuses to run until
+`YAF_PIPER_MODEL_PATH` points at a file on disk, or the user explicitly sets
+`YAF_PIPER_AUTO_DOWNLOAD=true`.
+
+**Why.** "Do not download large model weights" is honoured in spirit and
+letter: a 60MB TTS voice is not a multi-GB video model, but the decision to
+fetch anything belongs to the operator. Meanwhile the pipeline gains *real*
+narration quality today, and everything downstream (captions, shot timing,
+duration) automatically follows the measured neural audio.
+
+**Consequences.** Voice/speed/pitch are config (`YAF_TTS_VOICE_ID`,
+`YAF_TTS_SPEED`, `YAF_TTS_PITCH`), so switching voices never touches code.
+Tests skip themselves when the voice is absent, keeping CI hermetic.
+
+---
+
+## 11. Autonomy: discover -> select -> produce, with guard rails
+
+**Decision.** `main.py auto` scans free feeds, ranks candidates
+(recency-weighted frequency + channel analytics priors), applies a novelty
+filter, and runs the pipeline for the top N. Two safety rails: (1) a topic is
+"already covered" when its words are contained in, or Jaccard-similar to, any
+recent job's seed topic; (2) when feeds are unreachable, a built-in evergreen
+seed list is used instead - and every selected topic records its provenance
+("trends" vs "evergreen").
+
+**Why.** Autonomy without a novelty filter produces a channel that loops on one
+subject; autonomy without a fallback is useless offline. Containment (not just
+Jaccard) matters because trend scans yield short *phrases* while job seeds are
+full *sentences* - a phrase inside a covered sentence is covered.
+
+**Consequences.** One failed topic never stops the batch (recorded, logged,
+skipped). Evergreen topics are also novelty-filtered, so a channel never
+repeats itself even in fallback mode.
+
+---
+
+## 12. Quality gate measures the artifact, including dead air
+
+**Decision.** In addition to format checks, the gate measures the final render
+with ffmpeg: integrated loudness (ebur128) and silent-audio ratio
+(silencedetect), both reported as checks with `warning` severity against
+config thresholds.
+
+**Why.** A rendered MP4 that exists but is quiet or half-dead-air is a real
+failure mode no file-size check catches. Warning severity (not blocker) because
+dead air can be a deliberate stylistic choice; it must inform, not discard.
+
+---
+
+## 13. What is deliberately unfinished
+
+The diffusion backends (LTX, Hunyuan, Wan, hosted API), ElevenLabs hosted TTS,
 YouTube upload and YouTube Analytics are registered but raise
-`NotImplementedYetError`/`ProviderDisabledError` with instructions. This is the
-honest state of Phase 1: the wiring is proven by tests, and no weights are
-downloaded, no GPU is touched, and nothing is published.
+`NotImplementedYetError`/`ProviderDisabledError` with precise instructions.
+This is the honest state: the wiring is proven by tests, no multi-GB weights
+are downloaded, no GPU is touched, and nothing is published. Piper narration,
+live feed discovery and the autonomous batch runner are the exceptions - they
+are real, free and fully operational today.

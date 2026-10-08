@@ -564,3 +564,94 @@ def test_short_profile_storyboard_not_subdivided(config) -> None:
     narration = build_voice_service(config).narrate(script)
     storyboard = build_storyboard_builder(config).build(script, narration)
     assert len(storyboard.shots) == len(script.beats)
+
+
+# --------------------------------------------------------------------------- #
+# source verification
+# --------------------------------------------------------------------------- #
+def test_corroboration_flags_facts_backed_by_two_sources(config) -> None:
+    from app.core.config import load_config, set_config
+    from app.research.service import ResearchService
+
+    class TwinSourceProvider:
+        name = "twin"
+
+        def research(self, query):
+            from app.core.providers.base import ResearchResult, RetrievedDocument
+
+            shared = "The pipeline runs entirely on cpu hardware with no accelerator required."
+            return ResearchResult(
+                query=query.text,
+                documents=(
+                    RetrievedDocument(source_id="a", title="first", url="https://a", text=shared),
+                    RetrievedDocument(source_id="b", title="second", url="https://b", text=shared),
+                    RetrievedDocument(source_id="c", title="third", url="https://c",
+                                      text="Something unrelated about cooking pasta dishes tonight."),
+                ),
+            )
+
+    svc = ResearchService(TwinSourceProvider(), config)
+    bundle = svc.gather("cpu pipelines")
+    assert bundle.corroborated_count >= 1
+    twin = next(p for p in bundle.fact_provenance if p.corroborated)
+    assert set(twin.source_ids) == {"a", "b"}
+
+
+def test_citations_manifest_persisted(config) -> None:
+    import json
+
+    from app.research.service import ResearchService
+    from app.research.sources.mock import MockResearchProvider
+
+    svc = ResearchService(MockResearchProvider(), config)
+    bundle = svc.gather("citation manifest topic")
+    slug_dir = config.paths.research / "citation-manifest-topic"
+    rows = json.loads((slug_dir / "citations.json").read_text())
+    assert len(rows) == len(bundle.fact_provenance)
+    assert all("fact" in row and "source_ids" in row and "corroborated" in row for row in rows)
+
+
+def test_long_form_quality_warns_without_corroboration(config) -> None:
+    from app.core.config import load_config, set_config
+    from app.quality import build_quality_runner
+    from app.research.service import ResearchService
+    from app.research.sources.mock import MockResearchProvider
+
+    long_config = load_config(
+        env={
+            "YAF_DATA_DIR": str(config.paths.data_root),
+            "YAF_JOBS_DB": str(config.paths.jobs_db),
+            "YAF_PIPELINE_PROFILE": "long",
+            "YAF_MEDIA_TARGET_DURATION_SECONDS": "120",
+            "YAF_MEDIA_MIN_DURATION_SECONDS": "60",
+        },
+        dotenv=False,
+    )
+    set_config(long_config)
+    try:
+        bundle = ResearchService(MockResearchProvider(), long_config).gather("uncorroborated topic")
+        runner = build_quality_runner(long_config)
+        report = runner.run(
+            video=None, narration=None, script=None, storyboard=None,
+            captions=None, music=None, thumbnail=None, metadata=None,
+            research=bundle,
+        )
+        check = next(c for c in report.checks if c.name == "research_corroboration")
+        assert not check.passed and check.severity == "warning"
+    finally:
+        set_config(config)
+
+
+def test_short_profile_skips_corroboration_check(config) -> None:
+    from app.quality import build_quality_runner
+    from app.research.service import ResearchService
+    from app.research.sources.mock import MockResearchProvider
+
+    bundle = ResearchService(MockResearchProvider(), config).gather("shorts topic")
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=None, narration=None, script=None, storyboard=None,
+        captions=None, music=None, thumbnail=None, metadata=None,
+        research=bundle,
+    )
+    assert all(c.name != "research_corroboration" for c in report.checks)

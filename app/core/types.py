@@ -97,6 +97,21 @@ class ResearchSource(FrozenModel):
         return self.model_dump(mode="json")
 
 
+class FactProvenance(FrozenModel):
+    """One research fact with the sources that back it.
+
+    ``corroborated`` means two or more *independent* sources contain the fact,
+    which is the evidence bar for load-bearing claims in long-form scripts.
+    """
+
+    fact: NonEmptyStr
+    source_ids: tuple[str, ...] = ()
+    corroborated: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return self.model_dump(mode="json")
+
+
 class ResearchBundle(FrozenModel):
     """Aggregated research for one topic."""
 
@@ -106,6 +121,11 @@ class ResearchBundle(FrozenModel):
     retrieved_at: str = ""
     notes: str = ""
     gaps: tuple[str, ...] = ()
+    fact_provenance: tuple[FactProvenance, ...] = ()
+
+    @property
+    def corroborated_count(self) -> int:
+        return sum(1 for item in self.fact_provenance if item.corroborated)
 
     @property
     def fact_pool(self) -> tuple[str, ...]:

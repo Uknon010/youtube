@@ -64,7 +64,9 @@ class ResearchService:
 
         sources = tuple(self._to_source(doc, index) for index, doc in enumerate(allowed))
         facts = _extract_facts(allowed, limit=24)
+        provenance = _corroborate(facts, allowed)
 
+        corroborated = sum(1 for item in provenance if item.corroborated)
         gaps = () if sources else ("no permitted source returned; script must rely on general knowledge",)
         bundle = ResearchBundle(
             topic=topic,
@@ -76,6 +78,16 @@ class ResearchService:
                 "republished, paraphrased at length, or used as footage."
             ),
             gaps=gaps,
+            fact_provenance=provenance,
+        )
+        _logger.info(
+            "fact corroboration",
+            extra={
+                "topic": topic,
+                "facts": len(facts),
+                "corroborated": corroborated,
+                "single_source": len(facts) - corroborated,
+            },
         )
         _logger.info(
             "research complete",
@@ -157,7 +169,58 @@ class ResearchService:
             json.dumps(raw_payload, indent=2, default=str), encoding="utf-8"
         )
         (target_dir / "facts.txt").write_text("\n".join(facts) + "\n", encoding="utf-8")
+        import json as _json
+
+        (target_dir / "citations.json").write_text(
+            _json.dumps([item.to_dict() for item in bundle.fact_provenance], indent=2),
+            encoding="utf-8",
+        )
         _logger.debug("research persisted", extra={"dir": str(target_dir), "facts": len(facts)})
+
+
+_CORROBORATION_TOKEN_OVERLAP = 0.45
+
+
+def _corroborate(facts: tuple[str, ...], documents: list[RetrievedDocument]) -> tuple:
+    """Match every fact back to the sources that contain it.
+
+    A fact is *from* one source by construction; the question is whether any
+    *other* independent source says the same thing. Match on distinctive-token
+    overlap (stopworded), which is deliberately conservative: vague one-word
+    "facts" will not corroborate, and that is the correct failure mode.
+    """
+    from app.core.types import FactProvenance
+
+    corpus: list[tuple[str, frozenset[str]]] = []
+    for doc in documents:
+        tokens = frozenset(
+            word
+            for word in re.findall(r"[a-z0-9']+", (doc.summary + " " + doc.text).lower())
+            if len(word) > 3 and word not in _STOPWORDS
+        )
+        corpus.append((doc.source_id, tokens))
+
+    provenance: list[FactProvenance] = []
+    for fact in facts:
+        fact_tokens = frozenset(
+            word
+            for word in re.findall(r"[a-z0-9']+", fact.lower())
+            if len(word) > 3 and word not in _STOPWORDS
+        )
+        backers: list[str] = []
+        if fact_tokens:
+            for source_id, tokens in corpus:
+                overlap = len(fact_tokens & tokens) / len(fact_tokens)
+                if overlap >= _CORROBORATION_TOKEN_OVERLAP:
+                    backers.append(source_id)
+        provenance.append(
+            FactProvenance(
+                fact=fact,
+                source_ids=tuple(dict.fromkeys(backers)),
+                corroborated=len(set(backers)) >= 2,
+            )
+        )
+    return tuple(provenance)
 
 
 def _extract_facts(documents: list[RetrievedDocument], *, limit: int) -> tuple[str, ...]:

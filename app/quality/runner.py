@@ -53,6 +53,7 @@ class QualityRunner:
         metadata: VideoMetadata | None,
         editor_provider: str = "ffmpeg",
         audio_silence_ratio: float | None = None,
+        research: "ResearchBundle | None" = None,
     ) -> QualityReport:
         checks: list[CheckResult] = []
         checks.extend(self._media_checks(video, editor_provider))
@@ -64,6 +65,7 @@ class QualityRunner:
         checks.extend(self._thumbnail_checks(thumbnail))
         checks.extend(self._metadata_checks(metadata))
         checks.extend(self._silence_checks(audio_silence_ratio))
+        checks.extend(self._research_checks(research))
 
         blockers = [c for c in checks if not c.passed and c.severity == "blocker"]
         warnings = [c for c in checks if not c.passed and c.severity == "warning"]
@@ -163,6 +165,30 @@ class QualityRunner:
                 )
             )
         return checks
+
+    def _research_checks(self, research) -> list[CheckResult]:
+        """Evidence bar for long-form: claims should be backed by 2+ sources.
+
+        Warning severity by design. Zero corroboration is a *risk signal*
+        (every claim rests on a single source) rather than proof of error -
+        a niche topic may legitimately have exactly one good source.
+        """
+        if research is None or not research.sources:
+            return []
+        if self.config.pipeline.profile != "long":
+            return []
+        corroborated = research.corroborated_count
+        return [
+            CheckResult(
+                name="research_corroboration",
+                passed=corroborated > 0,
+                severity="warning",
+                message=f"{corroborated}/{len(research.fact_provenance)} facts corroborated by 2+ sources",
+                measured=float(corroborated),
+                expected=">0 corroborated facts",
+                suggestion="add a second permitted source or soften single-source claims",
+            )
+        ]
 
     def _silence_checks(self, ratio: float | None) -> list[CheckResult]:
         """Dead-air gate: too much silence means a pacing or TTS bug.

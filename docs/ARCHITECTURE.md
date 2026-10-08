@@ -252,7 +252,27 @@ Studio session.
 
 ---
 
-## 14. What is deliberately unfinished
+## 14. The feedback loop starts offline, not at publish time
+
+**Decision.** Every completed job records a `job_outcomes` row (quality score,
+duration, profile, pass/fail) keyed by *seed topic*. Selection blends these
+proxy priors with real analytics at 2:1 (real dominates), so topic ranking
+already improves with production history. Real YouTube snapshots slot into the
+same store and take over the blend without code changes.
+
+**Why.** A feedback loop that waits for publishing is a loop that never
+bootstraps. Quality score is the only measurable retention proxy available
+pre-publish, and it is honest about being a proxy: Laplace-smoothed, damped,
+and never allowed to outweigh real analytics. The key is the *seed topic*
+(what selection iterates on), not the derivative selection title, so prior keys
+always match what future selection compares against.
+
+**Consequences.** `main.py analytics` surfaces the whole loop state. Outcome
+recording is best-effort: a locked analytics DB can never fail a render.
+
+---
+
+## 15. What is deliberately unfinished
 
 The diffusion backends (LTX, Hunyuan, Wan, hosted API), ElevenLabs hosted TTS,
 YouTube upload and YouTube Analytics are registered but raise

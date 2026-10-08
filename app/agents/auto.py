@@ -180,7 +180,7 @@ def _ranked_from_scan(config, scan) -> list[tuple[str, float, str]]:
     try:
         from app.analytics import build_analytics_store
 
-        prior = build_analytics_store(config).topic_performance()
+        prior = build_analytics_store(config).blended_topic_priors()
     except Exception as exc:  # noqa: BLE001 - priors are best-effort
         _logger.debug("analytics priors unavailable", extra={"error": str(exc)})
     return rank_trending_seeds(scan, prior)

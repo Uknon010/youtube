@@ -91,7 +91,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
     config = get_config()
     prior: dict[str, float] = {}
     try:
-        prior = build_analytics_store(config).topic_performance()
+        prior = build_analytics_store(config).blended_topic_priors()
     except Exception as exc:  # noqa: BLE001 - best-effort priors
         _logger.warning("analytics priors unavailable", extra={"error": str(exc)})
     scan = research_topic_seeds(config, window_days=args.window_days, max_topics=args.limit)
@@ -130,6 +130,47 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"{'job_id':<22} {'status':<10} {'stage':<18} topic")
     for job in jobs:
         print(f"{job['job_id']:<22} {job['status']:<10} {str(job['current_stage']):<18} {job['seed_topic']}")
+    return 0
+
+
+def cmd_analytics(_args: argparse.Namespace) -> int:
+    """Show the feedback-loop state: priors, recorded outcomes, snapshots."""
+    from app.analytics import build_analytics_store
+    from app.core.config import get_config
+
+    store = build_analytics_store(get_config())
+    blended = store.blended_topic_priors()
+    outcomes = store.latest_snapshots(limit=10)
+
+    print("== topic priors (real analytics blended with job outcomes) ==")
+    if not blended:
+        print("  (nothing recorded yet - priors activate after the first completed job)")
+    for topic, score in sorted(blended.items(), key=lambda item: -item[1])[:20]:
+        print(f"  {score:0.3f}  {topic}")
+
+    print("\n== recorded job outcomes (offline retention proxies) ==")
+    import sqlite3
+
+    with sqlite3.connect(store.db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT topic, profile, quality_score, quality_passed, duration_seconds, completed_at "
+            "FROM job_outcomes ORDER BY completed_at DESC LIMIT 15"
+        ).fetchall()
+    if not rows:
+        print("  (no completed jobs recorded yet)")
+    for row in rows:
+        status = "PASS" if row["quality_passed"] else "FAIL"
+        print(
+            f"  [{status}] q={row['quality_score']:.2f} {row['duration_seconds']:6.1f}s "
+            f"{row['profile']:<6} {row['topic']}  ({row['completed_at'][:19]})"
+        )
+
+    print("\n== latest performance snapshots ==")
+    if not outcomes:
+        print("  (none yet - requires published videos and enabled analytics)")
+    for snapshot in outcomes:
+        print(f"  {snapshot.get('video_id', '?')}: views={snapshot.get('views', 0)} ctr={snapshot.get('ctr', 0):.3f}")
     return 0
 
 
@@ -360,6 +401,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     providers = sub.add_parser("providers", help="list registered providers")
     providers.set_defaults(func=cmd_providers)
+
+    analytics_cmd = sub.add_parser("analytics", help="show feedback-loop state (priors, outcomes)")
+    analytics_cmd.set_defaults(func=cmd_analytics)
 
     mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
     mock.add_argument("--topic", default=None)

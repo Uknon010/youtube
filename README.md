@@ -199,6 +199,16 @@ FAILED | SKIPPED`. Stage outputs are stored as JSON the moment they succeed, so
 `resume` replays completed stages from the database and re-enters at the first
 incomplete one. Stage order in `app/core/enums.py` *is* the pipeline order.
 
+## The feedback loop works before you publish
+
+`main.py analytics` shows the loop's state. Every completed job automatically
+records an **outcome** (quality score, duration, profile) keyed by seed topic.
+Those outcomes become *retention proxies* that feed back into `auto`/`discover`
+ranking (Laplace-smoothed, damped 2:1 in favour of real data) - so the system
+already learns which topics produce better videos. Once publishing is enabled
+and real YouTube analytics arrive, they dominate the same blend without any code
+change: same store, same priors, stronger signal.
+
 ## Testing
 
 ```bash

@@ -342,6 +342,29 @@ class Pipeline:
         self._persist_artifact("published", ctx, "metadata.json", metadata.to_dict())
         return {"metadata": metadata}
 
+    def _record_outcome(self, ctx: PipelineContext, report, video) -> None:
+        """Feed the completed job back into selection priors (best-effort).
+
+        This is the offline half of the analytics loop: quality score is the
+        measurable retention proxy until real YouTube data exists. A failure
+        here must never fail the pipeline.
+        """
+        try:
+            from app.analytics import build_analytics_store
+
+            topic = ctx.seed_topic
+            store = build_analytics_store(self.config)
+            store.record_outcome(
+                job_id=ctx.job_id,
+                topic=topic,
+                profile=self.config.pipeline.profile,
+                quality_score=report.score,
+                quality_passed=report.passed,
+                duration_seconds=video.duration_seconds,
+            )
+        except Exception as exc:  # noqa: BLE001 - feedback is best-effort
+            _logger.warning("outcome recording failed", extra={"job_id": ctx.job_id, "error": str(exc)})
+
     def _chapters_for(self, ctx: PipelineContext) -> tuple[tuple[str, str], ...]:
         """YouTube chapter lines for long-form; empty for Shorts.
 
@@ -418,6 +441,7 @@ class Pipeline:
             audio_silence_ratio=silence_ratio,
         )
         self._persist_artifact("published", ctx, "quality_report.json", report.to_dict())
+        self._record_outcome(ctx, report, video)
         outputs: dict[str, object] = {"quality": report, "final_video": video}
         if self.config.quality.fail_on_blocker and not report.passed:
             failed = ", ".join(check.name for check in report.blockers) or "score below threshold"
@@ -463,7 +487,7 @@ class Pipeline:
         snapshots = service.collect(
             video_ids,
             job_id=ctx.job_id,
-            topic=ctx.selection.title if ctx.selection else ctx.seed_topic,
+            topic=ctx.seed_topic,
         )
         return {"extras": {**(ctx.extras or {}), "analytics_snapshots": len(snapshots)}}
 

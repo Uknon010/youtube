@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS topic_stats (
     samples    INTEGER DEFAULT 0,
     updated_at TEXT
 );
+CREATE TABLE IF NOT EXISTS job_outcomes (
+    job_id        TEXT PRIMARY KEY,
+    topic         TEXT NOT NULL,
+    profile       TEXT,
+    quality_score REAL DEFAULT 0,
+    quality_passed INTEGER DEFAULT 0,
+    duration_seconds REAL DEFAULT 0,
+    completed_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outcomes_topic ON job_outcomes(topic);
 """
 
 
@@ -119,6 +129,66 @@ class AnalyticsStore:
                          updated_at = excluded.updated_at""",
                     (topic, snapshot.impressions, snapshot.views, snapshot.hook_performance(), utcnow_iso()),
                 )
+
+    def record_outcome(
+        self,
+        *,
+        job_id: str,
+        topic: str,
+        profile: str = "short",
+        quality_score: float = 0.0,
+        quality_passed: bool = False,
+        duration_seconds: float = 0.0,
+    ) -> None:
+        """Persist one completed job's internal outcome as a retention proxy.
+
+        Before any video is published, quality is the only measurable signal
+        of how a topic's production went; it seeds the feedback loop that
+        real YouTube analytics will later dominate.
+        """
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO job_outcomes
+                   (job_id, topic, profile, quality_score, quality_passed,
+                    duration_seconds, completed_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (
+                    job_id,
+                    topic,
+                    profile,
+                    round(max(0.0, min(float(quality_score), 1.0)), 4),
+                    int(quality_passed),
+                    round(float(duration_seconds), 3),
+                    utcnow_iso(),
+                ),
+            )
+
+    def outcome_priors(self) -> dict[str, float]:
+        """Laplace-smoothed mean quality per topic from recorded outcomes."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT topic, SUM(quality_score), COUNT(*) FROM job_outcomes GROUP BY topic"
+            ).fetchall()
+        return {
+            str(topic): round((float(total) + 0.5) / (int(count) + 1), 4)
+            for topic, total, count in rows
+        }
+
+    def blended_topic_priors(self) -> dict[str, float]:
+        """Combine real analytics with proxy outcomes, real evidence dominant.
+
+        Weighting is 2:1 (real:proxy) per topic when both exist; a topic with
+        only proxy data still gets its (damped) signal so the loop works
+        before anything is ever published.
+        """
+        real = self.topic_performance()
+        proxy = self.outcome_priors()
+        blended: dict[str, float] = {}
+        for topic in set(real) | set(proxy):
+            real_score = real.get(topic, 0.0)
+            proxy_score = proxy.get(topic, 0.0)
+            blended[topic] = round((2.0 * real_score + proxy_score) / 3.0, 6)
+        return blended
 
     def topic_performance(self) -> dict[str, float]:
         """Mean hook score per topic - the prior used by topic selection."""

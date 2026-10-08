@@ -164,3 +164,68 @@ def test_persistence_across_store_instances(config) -> None:
     assert Stage.RESEARCH in second.completed_stages(job_id)
     assert second.first_pending_stage(job_id) is Stage.SCRIPTING
     assert second.stage_payload(job_id, Stage.RESEARCH)["research"]["topic"] == "durable state"
+
+@pytest.mark.e2e
+@pytest.mark.ffmpeg
+def test_long_form_mock_pipeline_produces_16x9_video(config) -> None:
+    """Long-form profile: same pipeline, landscape canvas, chaptered script.
+
+    Duration is overridden down to ~2 minutes so the CPU render stays test-fast
+    while proving the shape: 16:9 resolution, section beats, YouTube chapters
+    in the description, and the long-form quality gates.
+    """
+    from app.core.config import load_config, set_config
+
+    long_config = load_config(
+        env={
+            "YAF_DATA_DIR": str(config.paths.data_root),
+            "YAF_JOBS_DB": str(config.paths.jobs_db),
+            "YAF_PIPELINE_PROFILE": "long",
+            "YAF_MEDIA_TARGET_DURATION_SECONDS": "120",
+            "YAF_MEDIA_MIN_DURATION_SECONDS": "60",
+            "YAF_MEDIA_MAX_DURATION_SECONDS": "1800",
+        },
+        dotenv=False,
+    )
+    set_config(long_config)
+    assert long_config.media.orientation == "landscape"
+
+    job_id = new_id("long")
+    store = JobStore(long_config.paths.jobs_db)
+    store.create_job(job_id, "long", "a chaptered walkthrough of local ai pipelines")
+    store.save_context(
+        job_id,
+        PipelineContext(
+            job_id=job_id,
+            seed_topic="a chaptered walkthrough of local ai pipelines",
+            config_fingerprint=long_config.fingerprint,
+        ),
+    )
+    pipeline = build_pipeline(long_config, store)
+    context = pipeline.run(job_id)
+
+    video = context.final_video
+    assert video is not None
+    assert (video.width, video.height) == (1920, 1080)
+    assert 60.0 <= video.duration_seconds <= 180.0
+
+    script = context.script
+    assert script is not None
+    labels = [beat.label for beat in script.beats]
+    assert any(label.startswith("section_") for label in labels), "long-form needs chapters"
+    assert len(script.beats) >= 12
+
+    metadata = context.metadata
+    assert metadata is not None
+    assert "00:00 Intro" in metadata.description
+    assert any("Chapter" in line for line in metadata.description.splitlines())
+
+    storyboard = context.storyboard
+    assert storyboard is not None
+    assert storyboard.orientation == "landscape"
+
+    assert context.quality is not None and context.quality.passed, [
+        (c.name, c.message) for c in context.quality.blockers
+    ]
+
+    set_config(config)

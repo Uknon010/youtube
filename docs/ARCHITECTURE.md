@@ -221,7 +221,30 @@ dead air can be a deliberate stylistic choice; it must inform, not discard.
 
 ---
 
-## 13. What is deliberately unfinished
+## 13. Shorts and long-form are profiles, not pipelines
+
+**Decision.** One stage graph renders both formats. A `profile` config value
+(`short` | `long`, via `YAF_PIPELINE_PROFILE` or `--profile`) selects
+per-profile *defaults* - resolution, duration budget, script structure,
+metadata shape - while every stage stays shared. The long profile adds
+`section_N` beats to the script model and YouTube chapter timestamps to the
+description; the Storyboard model accepts portrait or landscape with an exact
+9:16/16:9 ratio check; the quality gate validates against the *active*
+profile's canvas and duration range.
+
+**Why.** Two pipelines double every bug surface and drift apart silently. A
+profile is data: swapping formats is a config change, and the mock LLM routes
+long-form scripts on the profile (not a duration guess), so a 2-minute test
+render exercises the true long-form shape without an 8-minute CPU render.
+
+**Consequences.** `config/settings.yaml` no longer pins resolution/duration -
+the profile owns defaults and yaml/env remain pure overrides. Duration is
+still narration-authoritative: long-form beat words are sized so measured
+audio fills the chapter budget.
+
+---
+
+## 14. What is deliberately unfinished
 
 The diffusion backends (LTX, Hunyuan, Wan, hosted API), ElevenLabs hosted TTS,
 YouTube upload and YouTube Analytics are registered but raise

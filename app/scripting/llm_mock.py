@@ -101,7 +101,7 @@ class MockLLMProvider(LLMProvider):
         if task == "topic_candidates":
             return _topic_candidates(topic)
         if task == "script":
-            return _script(topic, facts, _target_seconds(request))
+            return _script(topic, facts, _target_seconds(request), _profile_of(request))
         if task == "storyboard":
             beats = _last_script_beats(request)
             return _storyboard(topic, beats)
@@ -198,8 +198,128 @@ def _keywords(topic: str) -> list[str]:
     return tuple(dict.fromkeys([*words, "explained", "beginner", "2026"]))
 
 
-def _script(topic: str, facts: tuple[str, ...], target_seconds: float) -> dict[str, object]:
-    """Original narration, written by the mock itself.
+_LONG_FORM_THRESHOLD_SECONDS = 150.0
+_LONG_SECTIONS = 3
+_LONG_CORE_BEATS_PER_SECTION = 3
+
+
+def _script(topic: str, facts: tuple[str, ...], target_seconds: float, profile: str = "short") -> dict[str, object]:
+    if profile == "long":
+        return _long_script(topic, target_seconds)
+    return _short_script(topic, target_seconds)
+
+
+_PROFILE_RE = re.compile(r"(?im)^profile:\s*([a-z]+)\s*$")
+
+
+def _profile_of(request: LLMRequest) -> str:
+    match = _PROFILE_RE.search(request.prompt_text)
+    return match.group(1).strip().lower() if match else "short"
+
+
+def _long_script(topic: str, target_seconds: float) -> dict[str, object]:
+    """Long-form script: hook, context, chaptered sections, payoff, CTA.
+
+    Word counts are sized so the mock TTS duration lands near the target
+    (~2.6 words/second), which is what makes the pipeline's timing, captions
+    and render budget exercises meaningful at long durations.
+    """
+    short_topic = " ".join(topic.split()[:4]) or topic
+    total_words = max(200, int(target_seconds * 2.4))
+    beats: list[dict[str, object]] = []
+
+    def beat(label: str, seconds: float, narration: str, screen: str) -> None:
+        beats.append(
+            {
+                "label": label,
+                "narration": _narration_for_seconds(narration, seconds, short_topic),
+                "on_screen_text": screen,
+                "approx_seconds": round(seconds, 1),
+                "keywords": [],
+            }
+        )
+
+    hook_seconds = min(12.0, target_seconds * 0.03)
+    context_seconds = target_seconds * 0.08
+    payoff_seconds = target_seconds * 0.06
+    cta_seconds = min(15.0, target_seconds * 0.03)
+    body_seconds = target_seconds - hook_seconds - context_seconds - payoff_seconds - cta_seconds
+    per_section = body_seconds / _LONG_SECTIONS
+    section_intro_seconds = per_section * 0.25
+    core_seconds = (per_section - section_intro_seconds) / _LONG_CORE_BEATS_PER_SECTION
+
+    beat("hook", hook_seconds,
+         f"Most explanations of {short_topic} never leave the surface. In the next few minutes you will see the three decisions that actually matter.", "The promise")
+    beat("context", context_seconds,
+         f"Before the deep dive, here is the honest state of {short_topic} today: what works, what is marketing, and where the real trade-offs hide.", "Where we are")
+
+    for section in range(1, _LONG_SECTIONS + 1):
+        beat(f"section_{section}", section_intro_seconds,
+             f"Chapter {section}: the part of {short_topic} nobody puts on the landing page.",
+             f"Chapter {section}")
+        for core in range(1, _LONG_CORE_BEATS_PER_SECTION + 1):
+            beat(
+                f"core_{(section - 1) * _LONG_CORE_BEATS_PER_SECTION + core}",
+                core_seconds,
+                (
+                    f"Idea {section}.{core} follows from the last one: strip the step to its mechanism, "
+                    "measure the cheapest version, and only then decide if it deserves your infrastructure."
+                ),
+                f"{section}.{core}",
+            )
+
+    beat("payoff", payoff_seconds,
+         f"That is the whole framework for {short_topic}: three chapters, one decision each, and everything downstream gets cheaper.", "The framework")
+    beat("cta", cta_seconds,
+         "If this saved you a weekend of trial and error, subscribe - the next video builds on chapter two.", "Subscribe")
+
+    return {
+        "topic": topic,
+        "title_working": f"{topic}: the complete walkthrough",
+        "hook": str(beats[0]["narration"]),
+        "beats": beats,
+        "target_duration_seconds": target_seconds,
+        "tone": "measured, structured, chaptered",
+        "originality_statement": (
+            "Written from scratch by this pipeline. Research facts checked claims "
+            "only; no source wording appears in the narration."
+        ),
+        "cta": "Subscribe for the follow-up walkthrough.",
+    }
+
+
+_NARRATION_EXTENSIONS: tuple[str, ...] = (
+    "The mechanism is smaller than the marketing suggests.",
+    "Run the cheapest version first, then measure before you scale it.",
+    "Every extra moving part costs you a weekend you will not get back.",
+    "The trade-off shows up in latency long before it shows up in cost.",
+    "Treat benchmarks as anecdotes until you reproduce them yourself.",
+    "Boring defaults beat clever configuration almost every time.",
+    "Write down the decision you are actually making before you touch a tool.",
+    "The best setup is the one you can explain to a colleague in one minute.",
+)
+
+
+def _narration_for_seconds(opening: str, seconds: float, topic: str) -> str:
+    """Pad a beat's narration so mock TTS audio matches its time budget.
+
+    The mock TTS derives duration from word count (~2.4 w/s), so without this
+    the audio would finish far earlier than the storyboard expects on
+    long-form runs. Repetition is deliberate and clearly synthetic: the goal
+    is honest timing, not content.
+    """
+    words_needed = max(1, int(seconds * 2.4))
+    words = opening.split()
+    index = 0
+    while len(words) < words_needed:
+        extension = _NARRATION_EXTENSIONS[index % len(_NARRATION_EXTENSIONS)]
+        words.extend(extension.split())
+        index += 1
+    return " ".join(words[:words_needed]) if words_needed <= len(words) else " ".join(words)
+
+
+def _short_script(topic: str, target_seconds: float) -> dict[str, object]:
+    """Short-form narration, written by the mock itself.
 
     Facts are used only as *anchors* (what the beat is about), never pasted
     into narration: the pipeline's n-gram overlap guard exists to reject

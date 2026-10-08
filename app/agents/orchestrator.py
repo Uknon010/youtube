@@ -331,13 +331,34 @@ class Pipeline:
         if ctx.script is None or ctx.research is None:
             raise StageFailedError("metadata", "script/research missing")
         builder = build_metadata_builder(self.config)
+        chapters = self._chapters_for(ctx)
         metadata = builder.build(
             script=ctx.script,
             research=ctx.research,
             thumbnail=ctx.thumbnail,
+            hashtags=("shorts",) if self.config.pipeline.profile == "short" else ("tutorial", "explained"),
+            chapters=chapters,
         )
         self._persist_artifact("published", ctx, "metadata.json", metadata.to_dict())
         return {"metadata": metadata}
+
+    def _chapters_for(self, ctx: PipelineContext) -> tuple[tuple[str, str], ...]:
+        """YouTube chapter lines for long-form; empty for Shorts.
+
+        Timestamps come from *measured* narration offsets, so chapters stay in
+        sync with the actual audio even when pacing shifts during rendering.
+        """
+        if self.config.pipeline.profile != "long":
+            return ()
+        if ctx.script is None or ctx.narration is None:
+            return ()
+        offsets = ctx.narration.beat_offsets
+        chapters: list[tuple[str, str]] = [("00:00", "Intro")]
+        for index, beat in enumerate(ctx.script.beats):
+            if not str(beat.label).startswith("section_") or index >= len(offsets):
+                continue
+            chapters.append((_chapter_stamp(offsets[index]), (beat.on_screen_text or beat.label.replace("section_", "Chapter ")).strip()))
+        return tuple(chapters)
 
     def _stage_editing(self, ctx: PipelineContext) -> dict[str, object]:
         from app.editing import build_editing_service
@@ -445,6 +466,14 @@ class Pipeline:
             topic=ctx.selection.title if ctx.selection else ctx.seed_topic,
         )
         return {"extras": {**(ctx.extras or {}), "analytics_snapshots": len(snapshots)}}
+
+
+def _chapter_stamp(seconds: float) -> str:
+    """Format 0-based seconds as YouTube chapter timestamps (HH:MM:SS/ MM:SS)."""
+    total = max(0, int(round(seconds)))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
 
 
 def status_failed_and_exhausted(attempts: int, max_attempts: int) -> bool:

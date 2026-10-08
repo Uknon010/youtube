@@ -84,11 +84,53 @@ def test_invalid_values_raise_when_strict(project: Path) -> None:
 
 
 def test_bad_aspect_ratio_rejected(project: Path) -> None:
-    with pytest.raises(ConfigError, match="9:16"):
+    with pytest.raises(ConfigError, match="portrait"):
         load_config(
             env={"YAF_MEDIA_WIDTH": "1920", "YAF_MEDIA_HEIGHT": "1080"},
             project_root=project,
             dotenv=False,
+        )
+
+
+def test_square_media_rejected(project: Path) -> None:
+    with pytest.raises(ConfigError, match="exactly 9:16"):
+        load_config(
+            env={"YAF_MEDIA_WIDTH": "1000", "YAF_MEDIA_HEIGHT": "1000"},
+            project_root=project,
+            dotenv=False,
+        )
+
+
+def test_long_profile_selects_landscape_defaults(project: Path) -> None:
+    cfg = load_config(env={"YAF_PIPELINE_PROFILE": "long"}, project_root=project, dotenv=False)
+    assert cfg.pipeline.profile == "long"
+    assert (cfg.media.width, cfg.media.height) == (1920, 1080)
+    assert cfg.media.orientation == "landscape"
+    assert cfg.media.min_duration_seconds == 300.0
+    assert cfg.media.target_duration_seconds == 480.0
+
+
+def test_long_profile_env_still_overrides_media(project: Path) -> None:
+    cfg = load_config(
+        env={
+            "YAF_PIPELINE_PROFILE": "long",
+            "YAF_MEDIA_TARGET_DURATION_SECONDS": "720",
+            "YAF_MEDIA_MAX_DURATION_SECONDS": "1800",
+        },
+        project_root=project,
+        dotenv=False,
+    )
+    assert cfg.media.target_duration_seconds == 720.0
+    assert cfg.media.width == 1920  # untouched by the override
+
+
+def test_unknown_profile_rejected_in_strict_mode(project: Path) -> None:
+    with pytest.raises(ConfigError, match="unknown content profile"):
+        load_config(
+            env={"YAF_PIPELINE_PROFILE": "square"},
+            project_root=project,
+            dotenv=False,
+            strict=True,
         )
 
 

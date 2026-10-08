@@ -2,8 +2,9 @@
 
 Timing strategy: narration is authoritative. If audio timings exist they are used
 to place shot boundaries (so picture never drifts from voice); otherwise shots are
-laid out proportionally from each beat's ``approx_seconds``. The result is always
-9:16 because :class:`Storyboard` rejects any other aspect ratio.
+laid out proportionally from each beat's ``approx_seconds``. The canvas always
+matches the active content profile (9:16 portrait for Shorts, 16:9 landscape for
+long-form) because the profile drives the config the builder reads.
 """
 
 from __future__ import annotations
@@ -21,10 +22,12 @@ from app.scripting.prompts import LLMStoryboard
 _logger = get_logger("storyboard.builder")
 
 SYSTEM = """\
-You are a storyboard artist and motion designer for vertical 9:16 short video.
+You are a storyboard artist and motion designer for YouTube video.
 Each shot gets one clear visual prompt describing a single subject and a single motion.
 Prompts must be text-render safe: ask for no lettering, no watermarks, no logos.
 Prompts must be describeable as a flat vector illustration so they can be generated cheaply.
+Match the requested canvas orientation exactly, and keep compositions readable at
+phone size: one subject, generous negative space for captions.
 Return strict JSON only.
 """
 
@@ -57,13 +60,19 @@ class StoryboardBuilder:
             )
         if not shots:
             raise StageFailedError("storyboard", "no usable shots produced")
+        media = self.config.media
         storyboard = Storyboard(
             topic=payload.topic or script.topic,
             shots=tuple(shots),
-            width=self.config.media.width,
-            height=self.config.media.height,
-            fps=self.config.media.fps,
-            global_style=payload.global_style or "bold flat vector, high contrast, vertical",
+            orientation=media.orientation,  # type: ignore[arg-type]
+            width=media.width,
+            height=media.height,
+            fps=media.fps,
+            global_style=payload.global_style or (
+                "bold flat vector, high contrast, vertical"
+                if media.orientation == "portrait"
+                else "bold flat vector, high contrast, wide composition"
+            ),
             palette=tuple(payload.palette) or ("#0F172A", "#38BDF8", "#F472B6"),
         )
         _logger.info(

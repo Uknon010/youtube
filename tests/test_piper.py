@@ -87,6 +87,9 @@ def test_piper_full_pipeline_runs_with_real_narration(config, tmp_path: Path, mo
     from app.agents import JobStore, build_pipeline
     from app.core.config import set_config
 
+    from app.core.providers.registry import clear_instances
+
+    clear_instances()  # memoised piper (model_path="") would ignore the env var
     monkeypatch.setenv("YAF_PIPER_MODEL_PATH", str(_PIPER_MODEL_ABS))
     config.providers.tts = "piper"
     job_id = "piper_e2e_test_piper_x"

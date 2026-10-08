@@ -30,7 +30,6 @@ from app.core.types import (
 
 _logger = get_logger("quality.runner")
 
-SHORTS_ASPECT = 9 / 16
 _TITLE_MAX = 100
 _DESC_MAX = 5000
 
@@ -98,13 +97,13 @@ class QualityRunner:
                 expected="non-empty mp4",
             ),
             CheckResult(
-                name="resolution_9x16",
+                name="resolution_matches_profile",
                 passed=video.width == media.width and video.height == media.height,
                 severity="blocker",
-                message=f"expected {media.width}x{media.height}, got {video.width}x{video.height}",
+                message=f"profile expects {media.width}x{media.height} ({media.orientation}), got {video.width}x{video.height}",
                 measured=video.aspect_ratio,
-                expected="0.5625",
-                suggestion="fix editor scaling/padding",
+                expected=f"{media.width}x{media.height} ({media.orientation})",
+                suggestion="fix editor scaling/padding or the media profile config",
             ),
             CheckResult(
                 name="duration_in_range",

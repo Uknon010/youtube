@@ -131,7 +131,11 @@ class ComputeSection:
 
 @dataclass(slots=True)
 class MediaSection:
-    """Output format targets for a YouTube Short."""
+    """Output format targets for one content profile.
+
+    Defaults describe a Short; the long profile overrides them via
+    :data:`PROFILE_MEDIA_DEFAULTS` when ``pipeline.profile`` is set.
+    """
 
     width: int = 1080
     height: int = 1920
@@ -145,6 +149,39 @@ class MediaSection:
     audio_bitrate: str = "192k"
     sample_rate: int = 44100
     music_gain_db: float = -20.0
+
+    @property
+    def orientation(self) -> str:
+        """``portrait`` for Shorts (9:16), ``landscape`` for long-form (16:9)."""
+        if self.width * 16 == self.height * 9:
+            return "portrait"
+        if self.width * 9 == self.height * 16:
+            return "landscape"
+        return "unknown"
+
+
+PROFILE_MEDIA_DEFAULTS: dict[str, dict[str, float | int | str]] = {
+    "short": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "target_duration_seconds": 45.0,
+        "min_duration_seconds": 15.0,
+        "max_duration_seconds": 60.0,
+    },
+    "long": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "target_duration_seconds": 480.0,
+        "min_duration_seconds": 300.0,
+        "max_duration_seconds": 1800.0,
+    },
+}
+
+
+def profile_names() -> tuple[str, ...]:
+    return tuple(sorted(PROFILE_MEDIA_DEFAULTS))
 
 
 @dataclass(slots=True)
@@ -185,6 +222,13 @@ class YouTubeSection:
 
 @dataclass(slots=True)
 class PipelineSection:
+    """Pipeline toggles plus the active content profile.
+
+    ``profile`` ("short" | "long") selects per-profile media defaults
+    (resolution, duration budget); yaml/env overrides still win.
+    """
+
+    profile: str = "short"
     enable_video_generation: bool = False
     enable_publishing: bool = False
     enable_analytics: bool = False
@@ -230,9 +274,16 @@ class Config:
     # -- helpers ------------------------------------------------------------ #
     def validate(self) -> Config:
         """Fail fast on internally inconsistent settings."""
-        if self.media.width * 16 != self.media.height * 9:
+        if self.media.orientation == "unknown":
             raise ConfigError(
-                f"media must be 9:16 for YouTube Shorts, got {self.media.width}x{self.media.height}"
+                f"media must be exactly 9:16 (Shorts) or 16:9 (long-form), "
+                f"got {self.media.width}x{self.media.height}"
+            )
+        expected = "portrait" if self.pipeline.profile == "short" else "landscape"
+        if self.pipeline.profile in PROFILE_MEDIA_DEFAULTS and self.media.orientation != expected:
+            raise ConfigError(
+                f"profile {self.pipeline.profile!r} expects {expected} media, "
+                f"got {self.media.orientation} ({self.media.width}x{self.media.height})"
             )
         if self.media.fps <= 0:
             raise ConfigError("media.fps must be positive")
@@ -455,11 +506,31 @@ def load_config(
         yaml_data.setdefault("providers", {}).update(providers_yaml.get("providers", {}))
 
     sections: dict[str, Any] = {}
-    for name, section in SECTIONS.items():
-        instance = _instantiate(section)
+
+    def build_section(name: str, defaults: dict[str, Any] | None = None) -> Any:
+        instance = _instantiate(SECTIONS[name])
+        if defaults:
+            for key, value in defaults.items():
+                if hasattr(instance, key):
+                    setattr(instance, key, value)
         _apply_yaml(instance, yaml_data.get(name))
         _assign(instance, f"{name.upper()}_", environ, strict=strict)
-        sections[name] = instance
+        return instance
+
+    pipeline = build_section("pipeline")
+    profile = getattr(pipeline, "profile", "short") or "short"
+    if profile not in PROFILE_MEDIA_DEFAULTS:
+        if strict:
+            raise ConfigError(
+                f"unknown content profile {profile!r}; choose one of {', '.join(profile_names())}"
+            )
+        profile = "short"
+    sections["pipeline"] = pipeline
+    sections["media"] = build_section("media", PROFILE_MEDIA_DEFAULTS[profile])
+    for name in SECTIONS:
+        if name in ("pipeline", "media"):
+            continue
+        sections[name] = build_section(name)
 
     data_root = environ.get(f"{ENV_PREFIX}DATA_DIR") or str(root / "data")
     jobs_root = environ.get(f"{ENV_PREFIX}JOBS_DB")

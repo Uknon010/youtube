@@ -23,13 +23,32 @@ pipeline code.
 pip install -r requirements.txt      # lightweight, CPU-only deps
 cp .env.example .env                 # optional: every value has a safe default
 
-python main.py mock-pipeline         # offline end-to-end demo (no network, no GPU)
+python main.py mock-pipeline                     # offline end-to-end demo (Short)
+python main.py mock-pipeline --profile long      # same demo in 16:9 long-form shape
 python main.py run --topic "why local-first AI pipelines win"
-python main.py auto --count 2        # fully autonomous: discover -> select -> produce
-python main.py discover              # just scan free feeds and rank candidate topics
-python main.py status                # job + per-stage state
-python main.py doctor               # environment + provider health report
+python main.py run --topic "..." --profile long  # full-length video job
+python main.py auto --count 2                   # autonomous: discover -> select -> produce
+python main.py discover                         # scan free feeds, rank trending topics
+python main.py status                           # job + per-stage state
+python main.py doctor                           # environment + provider health report
 ```
+
+## Content profiles: Shorts and long-form are one pipeline
+
+`--profile short|long` (or `YAF_PIPELINE_PROFILE`) selects a profile that drives
+format-specific configuration through the *same* stages - never a second code path:
+
+| | SHORT | LONG |
+|---|---|---|
+| canvas | 1080x1920 (9:16) | 1920x1080 (16:9) |
+| duration | 15-60s (target 45s) | 5-30 min (target 8 min) |
+| script | hook / context / core / payoff / cta | + `section_N` chapter beats |
+| storyboard | dense vertical composition | chaptered wide composition |
+| metadata | Shorts hashtags | + YouTube chapter timestamps from measured audio |
+| quality | resolution/duration gates against the active profile | same gates |
+
+Both profiles run end-to-end today: `tests/test_mock_pipeline.py` renders a real
+1080x1920 Short *and* a real 1920x1080 chaptered video on CPU.
 
 FFmpeg is the only system dependency:
 

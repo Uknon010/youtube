@@ -126,13 +126,28 @@ class ResearchBundle(FrozenModel):
 # Script
 # --------------------------------------------------------------------------- #
 class ScriptBeat(FrozenModel):
-    """A narration beat with an explicit hook/CTA classification."""
+    """A narration beat with an explicit structural classification.
 
-    label: Literal["hook", "context", "core_1", "core_2", "core_3", "payoff", "cta"] = "core_1"
+    Long-form scripts use ``section_N`` beats to group core beats into
+    chapters; Shorts stay in the flat hook/context/core/payoff/cta shape.
+    """
+
+    label: str = "core_1"
     narration: NonEmptyStr
     on_screen_text: str = ""
     approx_seconds: float = Field(default=4.0, gt=0)
     keywords: tuple[str, ...] = ()
+
+    @field_validator("label")
+    @classmethod
+    def _label_pattern(cls, value: str) -> str:
+        import re
+
+        if not re.fullmatch(r"(hook|context|core_\d+|section_\d+|payoff|cta)", value.strip().lower()):
+            raise ValueError(
+                f"beat label must be hook|context|core_N|section_N|payoff|cta, got {value!r}"
+            )
+        return value.strip().lower()
 
 
 class Script(FrozenModel):
@@ -190,11 +205,16 @@ class Shot(FrozenModel):
 
 
 class Storyboard(FrozenModel):
-    """Ordered shots for a 9:16 short."""
+    """Ordered shots for one content profile.
+
+    ``portrait`` (9:16) serves Shorts; ``landscape`` (16:9) serves long-form.
+    The strict exact-ratio check is deliberate: a slightly-off canvas is a
+    config bug the editor would silently letterbox.
+    """
 
     topic: NonEmptyStr
     shots: tuple[Shot, ...]
-    aspect_ratio: Literal["9:16"] = "9:16"
+    orientation: Literal["portrait", "landscape"] = "portrait"
     width: int = Field(default=1080, ge=240)
     height: int = Field(default=1920, ge=240)
     fps: int = Field(default=30, ge=12, le=60)
@@ -202,9 +222,16 @@ class Storyboard(FrozenModel):
     palette: tuple[str, ...] = ("#0F172A", "#38BDF8", "#F472B6")
 
     @model_validator(mode="after")
-    def _check_ratio(self) -> Storyboard:
-        if self.width * 16 != self.height * 9:
-            raise ValueError(f"expected 9:16 aspect ratio, got {self.width}x{self.height}")
+    def _check_ratio(self) -> "Storyboard":
+        portrait = self.width * 16 == self.height * 9
+        landscape = self.width * 9 == self.height * 16
+        if not (portrait or landscape):
+            raise ValueError(f"expected 9:16 or 16:9, got {self.width}x{self.height}")
+        expected = "portrait" if portrait else "landscape"
+        if self.orientation != expected:
+            raise ValueError(
+                f"orientation {self.orientation!r} does not match {self.width}x{self.height}"
+            )
         return self
 
     @property

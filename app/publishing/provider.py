@@ -59,6 +59,7 @@ class MetadataBuilder:
         research: ResearchBundle,
         thumbnail: Thumbnail | None = None,
         hashtags: tuple[str, ...] = ("shorts",),
+        chapters: tuple[tuple[str, str], ...] = (),  # (timestamp, title) pairs
     ) -> VideoMetadata:
         request = LLMRequest(
             messages=[
@@ -76,6 +77,8 @@ class MetadataBuilder:
             if source.url
         )
         description = payload.description.strip()
+        if chapters:
+            description = f"{description}\n\n{chr(10).join(f'{stamp} {title}'.strip() for stamp, title in chapters)}"
         if attribution:
             description = f"{description}\n\nResearch references (facts only; original narration):\n{attribution}"
         if thumbnail is not None and thumbnail.headline:

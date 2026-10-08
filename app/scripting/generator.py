@@ -85,12 +85,12 @@ class ScriptGenerator:
         return script
 
     # -- prompt ------------------------------------------------------------- #
-    @staticmethod
-    def _user_prompt(research: ResearchBundle, target: float) -> str:
+    def _user_prompt(self, research: ResearchBundle, target: float) -> str:
         facts = "\n".join(f"- {fact}" for fact in research.fact_pool[:12]) or "- (no facts available; stay general and hedge)"
         return (
             f"TASK: script\n"
             f"topic: {research.topic}\n"
+            f"profile: {self.config.pipeline.profile}\n"
             f"target_seconds: {target}\n"
             f"facts: {'; '.join(fact.split('.')[0] for fact in research.fact_pool[:4])}\n\n"
             f"FACTS YOU MAY VERIFY (do not restate their wording):\n{facts}\n\n"
@@ -102,16 +102,19 @@ class ScriptGenerator:
 
     @staticmethod
     def _to_domain(payload: LLMScript, target: float) -> Script:
-        labels = {"hook", "context", "core_1", "core_2", "core_3", "payoff", "cta"}
+        import re
+
+        label_re = re.compile(r"(hook|context|core_\d+|section_\d+|payoff|cta)")
         beats: list[ScriptBeat] = []
         for index, beat in enumerate(payload.beats):
             narration = beat.narration.strip()
             if not narration:
                 continue
-            label = beat.label if beat.label in labels else ("hook" if index == 0 else "core_1")
+            candidate = beat.label.strip().lower()
+            label = candidate if label_re.fullmatch(candidate) else ("hook" if index == 0 else f"core_{index}")
             beats.append(
                 ScriptBeat(
-                    label=label,  # type: ignore[arg-type]
+                    label=label,
                     narration=narration,
                     on_screen_text=beat.on_screen_text.strip()[:60],
                     approx_seconds=beat.approx_seconds,

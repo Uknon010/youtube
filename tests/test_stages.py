@@ -188,9 +188,32 @@ def test_storyboard_builder_maps_beats_to_shots(config) -> None:
     assert storyboard.total_seconds > 0
 
 
+def test_storyboard_accepts_both_orientations() -> None:
+    landscape = Storyboard(
+        topic="t", shots=(), orientation="landscape", width=1920, height=1080
+    )
+    assert landscape.orientation == "landscape"
+    portrait = Storyboard(topic="t", shots=(), orientation="portrait", width=1080, height=1920)
+    assert portrait.orientation == "portrait"
+
+
 def test_storyboard_rejects_wrong_aspect() -> None:
-    with pytest.raises(ValueError, match="9:16"):
-        Storyboard(topic="t", shots=(), width=1920, height=1080)
+    with pytest.raises(ValueError, match="9:16 or 16:9"):
+        Storyboard(topic="t", shots=(), width=1000, height=1000)
+
+
+def test_storyboard_rejects_orientation_mismatch() -> None:
+    with pytest.raises(ValueError, match="does not match"):
+        Storyboard(topic="t", shots=(), orientation="portrait", width=1920, height=1080)
+
+
+def test_script_beat_labels_support_long_form_sections() -> None:
+    section = ScriptBeat(label="section_1", narration="chapter one begins here")
+    assert section.label == "section_1"
+    deep = ScriptBeat(label="core_9", narration="ninth core idea")
+    assert deep.label == "core_9"
+    with pytest.raises(ValueError, match="beat label"):
+        ScriptBeat(label="wobble", narration="bad label")
 
 
 def test_storyboard_continuity_detection() -> None:

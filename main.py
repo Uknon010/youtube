@@ -224,7 +224,8 @@ def _print_summary(job_id: str, context, store) -> None:
     job = store.get_job(job_id)
     print()
     print("=" * 78)
-    print(f"job {job_id}: {job['status']}")
+    profile = get_config().pipeline.profile
+    print(f"job {job_id}: {job['status']}  [profile: {profile}]")
     if context.final_video:
         info = context.final_video
         print(f"  video   : {info.path}")
@@ -325,6 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--name", default="short", help="job name label")
     run.add_argument("--job-id", default=None, help="reuse an existing job id")
     run.add_argument("--stop-after", default="", help="stop after the named stage (see providers)")
+    run.add_argument("--profile", default="", choices=["", "short", "long"], help="content profile")
     run.set_defaults(func=cmd_run)
 
     resume = sub.add_parser("resume", help="resume a failed/interrupted job")
@@ -344,6 +346,7 @@ def build_parser() -> argparse.ArgumentParser:
     auto.add_argument("--count", type=int, default=2, help="how many topics to produce")
     auto.add_argument("--window-days", type=int, default=7)
     auto.add_argument("--stop-after", default="", help="stop after the named stage")
+    auto.add_argument("--profile", default="", choices=["", "short", "long"], help="content profile")
     auto.set_defaults(func=cmd_auto)
 
     status = sub.add_parser("status", help="show job(s) and stage states")
@@ -359,13 +362,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
     mock.add_argument("--topic", default=None)
+    mock.add_argument("--profile", default="", choices=["", "short", "long"], help="content profile")
     mock.set_defaults(func=cmd_mock_pipeline)
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    import os
+
     args_ns = build_parser().parse_args(argv)
+    profile = getattr(args_ns, "profile", "") or ""
+    if profile:
+        os.environ["YAF_PIPELINE_PROFILE"] = profile
     config = load_config()
     configure_logging(level=config.app.log_level, fmt=config.app.log_format)
     set_config(config)

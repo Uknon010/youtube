@@ -229,6 +229,7 @@ class PipelineSection:
     """
 
     profile: str = "short"
+    long_form_shots_per_beat: int = 2
     enable_video_generation: bool = False
     enable_publishing: bool = False
     enable_analytics: bool = False

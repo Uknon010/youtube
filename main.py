@@ -199,19 +199,20 @@ def cmd_providers(_args: argparse.Namespace) -> int:
 
 
 def cmd_mock_pipeline(args: argparse.Namespace) -> int:
-    config = load_config(
-        env={
-            "YAF_LLM_PROVIDER": "mock",
-            "YAF_RESEARCH_PROVIDER": "mock",
-            "YAF_TTS_PROVIDER": "mock",
-            "YAF_IMAGE_PROVIDER": "mock",
-            "YAF_VIDEO_PROVIDER": "mock",
-            "YAF_MUSIC_PROVIDER": "mock",
-            "YAF_PUBLISHING_PROVIDER": "mock",
-            "YAF_ANALYTICS_PROVIDER": "mock",
-        },
-        dotenv=False,
-    )
+    env = {
+        "YAF_LLM_PROVIDER": "mock",
+        "YAF_RESEARCH_PROVIDER": "mock",
+        "YAF_TTS_PROVIDER": "mock",
+        "YAF_IMAGE_PROVIDER": "mock",
+        "YAF_VIDEO_PROVIDER": "mock",
+        "YAF_MUSIC_PROVIDER": "mock",
+        "YAF_PUBLISHING_PROVIDER": "mock",
+        "YAF_ANALYTICS_PROVIDER": "mock",
+    }
+    profile = getattr(args, "profile", "") or ""
+    if profile:
+        env["YAF_PIPELINE_PROFILE"] = profile
+    config = load_config(env=env, dotenv=False)
     set_config(config)
     args.topic = args.topic or "how AI video generation actually works"
     args.job_id = None

@@ -503,3 +503,64 @@ def test_quality_runner_accepts_small_silence(config) -> None:
     )
     check = next(c for c in report.checks if c.name == "audio_silence_ratio")
     assert check.passed
+
+
+# --------------------------------------------------------------------------- #
+# long-form storyboard density
+# --------------------------------------------------------------------------- #
+def test_long_form_storyboard_subdivides_beats(config) -> None:
+    from app.core.config import set_config
+    from app.storyboard import build_storyboard_builder
+
+    from app.core.config import load_config
+
+    long_config = load_config(
+        env={
+            "YAF_DATA_DIR": str(config.paths.data_root),
+            "YAF_JOBS_DB": str(config.paths.jobs_db),
+            "YAF_PIPELINE_PROFILE": "long",
+            "YAF_MEDIA_TARGET_DURATION_SECONDS": "120",
+            "YAF_MEDIA_MIN_DURATION_SECONDS": "60",
+        },
+        dotenv=False,
+    )
+    set_config(long_config)
+    try:
+        from app.voice import build_voice_service
+
+        script = make_script()
+        narration = build_voice_service(long_config).narrate(script)
+        builder = build_storyboard_builder(long_config)
+        storyboard = builder.build(script, narration)
+
+        k = long_config.pipeline.long_form_shots_per_beat
+        assert len(storyboard.shots) == len(script.beats) * k
+        # continuity: starts are non-decreasing and cover narration without gaps
+        cursor = 0.0
+        for shot in storyboard.shots:
+            assert shot.start_seconds >= cursor - 0.01
+            cursor = shot.start_seconds + shot.duration_seconds
+        assert abs(cursor - storyboard.total_seconds) < 0.01
+        # first sub-shot of each beat keeps the beat's own start
+        beat_starts = [
+            s.start_seconds for s in storyboard.shots if not s.shot_id.endswith(tuple("abcdefgh"))
+        ]
+        assert len(beat_starts) == len(script.beats)
+        # motions vary within at least one beat group
+        groups: dict[str, set[str]] = {}
+        for shot in storyboard.shots:
+            base = shot.shot_id.split("-")[0]
+            groups.setdefault(base, set()).add(shot.motion)
+        assert any(len(v) > 1 for v in groups.values()), "sub-shots should vary motion"
+    finally:
+        set_config(config)
+
+
+def test_short_profile_storyboard_not_subdivided(config) -> None:
+    from app.storyboard import build_storyboard_builder
+    from app.voice import build_voice_service
+
+    script = make_script()
+    narration = build_voice_service(config).narrate(script)
+    storyboard = build_storyboard_builder(config).build(script, narration)
+    assert len(storyboard.shots) == len(script.beats)

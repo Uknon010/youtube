@@ -225,7 +225,7 @@ def _long_script(topic: str, target_seconds: float) -> dict[str, object]:
     and render budget exercises meaningful at long durations.
     """
     short_topic = " ".join(topic.split()[:4]) or topic
-    total_words = max(200, int(target_seconds * 2.4))
+    total_words = max(200, int(target_seconds * 2.6))
     beats: list[dict[str, object]] = []
 
     def beat(label: str, seconds: float, narration: str, screen: str) -> None:
@@ -308,7 +308,7 @@ def _narration_for_seconds(opening: str, seconds: float, topic: str) -> str:
     long-form runs. Repetition is deliberate and clearly synthetic: the goal
     is honest timing, not content.
     """
-    words_needed = max(1, int(seconds * 2.4))
+    words_needed = max(1, int(seconds * 2.6))
     words = opening.split()
     index = 0
     while len(words) < words_needed:

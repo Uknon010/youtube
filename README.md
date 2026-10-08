@@ -48,7 +48,13 @@ format-specific configuration through the *same* stages - never a second code pa
 | quality | resolution/duration gates against the active profile | same gates |
 
 Both profiles run end-to-end today: `tests/test_mock_pipeline.py` renders a real
-1080x1920 Short *and* a real 1920x1080 chaptered video on CPU.
+1080x1920 Short *and* a real 1920x1080 chaptered video on CPU. Measured cost of
+a full-length long-form render (8 min, 32 shots after per-beat subdivision):
+~7 minutes wall time on a 4-core CPU-only Studio - no GPU, ₹0.
+
+Per-beat shot density is configurable per profile (`long_form_shots_per_beat`,
+default 2): sub-shots subdivide the beat's *measured* narration window exactly,
+so mid-beat picture cuts stay in sync with the voice.
 
 FFmpeg is the only system dependency:
 

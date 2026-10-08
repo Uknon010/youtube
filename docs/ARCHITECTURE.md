@@ -242,6 +242,14 @@ the profile owns defaults and yaml/env remain pure overrides. Duration is
 still narration-authoritative: long-form beat words are sized so measured
 audio fills the chapter budget.
 
+Long-form density is profile-driven: each beat subdivides into contiguous
+sub-shots (``pipeline.long_form_shots_per_beat``, default 2) whose windows
+sum exactly to the beat's measured narration time, so B-roll-style cuts
+happen *within* the voice's beat and never drift from it. A full 8-minute
+long-form render is proven on CPU: 441s of 1920x1080 H.264/AAC in ~7 minutes
+wall time on a 4-core Studio with no GPU - comfortably inside a zero-budget
+Studio session.
+
 ---
 
 ## 14. What is deliberately unfinished

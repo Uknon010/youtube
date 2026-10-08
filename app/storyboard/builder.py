@@ -12,7 +12,7 @@ from __future__ import annotations
 from app.core.config import Config
 from app.core.enums import Capability
 from app.core.errors import StageFailedError
-from app.core.ids import slugify
+from app.core.ids import slugify, stable_hash
 from app.core.logging import get_logger
 from app.core.providers.base import LLMMessage, LLMProvider, LLMRequest
 from app.core.providers.registry import get_typed
@@ -60,6 +60,7 @@ class StoryboardBuilder:
             )
         if not shots:
             raise StageFailedError("storyboard", "no usable shots produced")
+        shots = self._subdivide_for_long_form(shots)
         media = self.config.media
         storyboard = Storyboard(
             topic=payload.topic or script.topic,
@@ -143,6 +144,40 @@ class StoryboardBuilder:
                 )
             )
         return shots
+
+    def _subdivide_for_long_form(self, shots: list) -> list:
+        """Split each beat into contiguous sub-shots for the long profile.
+
+        Long-form beats run 30+ seconds; one static Ken Burns per beat reads as
+        a slideshow. Sub-shots keep narration-authoritative timing: they
+        subdivide the beat's measured window exactly, so picture cuts happen
+        *within* the voice's beat - standard B-roll practice - and never drift.
+        """
+        k = self.config.pipeline.long_form_shots_per_beat
+        if self.config.pipeline.profile != "long" or k <= 1:
+            return shots
+        motions = ("zoom_in", "pan", "zoom_out", "zoom_in")
+        framings = ("wide establishing view", "close detail of one element", "abstract supporting texture")
+        result: list = []
+        for shot in shots:
+            per = shot.duration_seconds / k
+            for index in range(k):
+                is_first = index == 0
+                framing = framings[index % len(framings)]
+                result.append(
+                    shot.model_copy(
+                        update={
+                            "shot_id": shot.shot_id if is_first else f"{shot.shot_id}-{chr(97 + index - 1)}",
+                            "start_seconds": round(shot.start_seconds + index * per, 3),
+                            "duration_seconds": round(per, 3),
+                            "motion": shot.motion if is_first else motions[(index + stable_hash(shot.shot_id)) % len(motions)],  # type: ignore[arg-type]
+                            "visual_prompt": shot.visual_prompt if is_first else f"{framing}: {shot.visual_prompt}",
+                            "on_screen_text": shot.on_screen_text if is_first else "",
+                        }
+                    )
+                )
+        _logger.debug("long-form beats subdivided", extra={"beats": len(shots), "shots": len(result), "per_beat": k})
+        return result
 
     def _durations(self, script: Script, shot_count: int, narration: Narration | None) -> list[float]:
         """Per-shot durations fallback chain: beat estimates, then even split.

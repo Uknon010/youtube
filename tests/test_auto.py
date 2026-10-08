@@ -228,3 +228,85 @@ def test_auto_evergreen_full_run_through_quality(config, monkeypatch, tmp_path: 
     assert context.final_video is not None
     assert Path(context.final_video.path).is_file()
     assert context.quality is not None and context.quality.passed
+
+# --------------------------------------------------------------------------- #
+# continuous operation (--repeat)
+# --------------------------------------------------------------------------- #
+def test_auto_repeat_runs_multiple_batches(config, monkeypatch, tmp_path: Path) -> None:
+    """--repeat N re-discovers N times; batches compound outcomes into priors."""
+    import types as _types
+
+    from app.agents import auto as auto_mod
+    from main import _run_auto_batch
+
+    calls = {"selects": 0, "runs": 0}
+
+    def fake_select(cfg, store, *, count, window_days, scan=None):
+        calls["selects"] += 1
+        return [
+            auto_mod.AutoTopic(
+                topic=f"repeat topic {calls['selects']}",
+                source="evergreen",
+                score=0.3,
+                rationale="test",
+            )
+        ]
+
+    def fake_run(cfg, store, topics, *, pipeline_factory=None):
+        calls["runs"] += 1
+        return [(f"job_{calls['runs']}", t.topic, _types.SimpleNamespace(done=True)) for t in topics]
+
+    monkeypatch.setattr(auto_mod, "select_auto_topics", fake_select)
+    monkeypatch.setattr(auto_mod, "run_auto_topics", fake_run)
+
+    args = _types.SimpleNamespace(
+        count=1, window_days=7, stop_after="scripting", repeat=3, sleep_minutes=0
+    )
+    ok, produced = _run_auto_batch(args)
+    assert ok == 1 and produced == 1
+    # _run_auto_batch is one batch; the cmd_auto loop calls it per repeat
+    assert calls["selects"] == 1 and calls["runs"] == 1
+
+    # the full command loop: repeat=3 must select 3 times (fresh discovery each)
+    calls["selects"] = 0
+    calls["runs"] = 0
+    import main as main_mod
+
+    monkeypatch.setattr(main_mod, "_run_auto_batch", lambda a: _record_batch(a, calls))
+    exit_code = main_mod.cmd_auto(
+        _types.SimpleNamespace(
+            count=1, window_days=7, stop_after="scripting", repeat=3, sleep_minutes=0
+        )
+    )
+    assert exit_code == 0
+    assert calls["selects"] == 3, "each repeat must re-discover"
+    assert calls["runs"] == 3
+
+
+def _record_batch(args, calls) -> tuple[int, int]:
+    calls["selects"] += 1
+    calls["runs"] += 1
+    return 1, 1
+
+
+def test_auto_repeat_interrupt_returns_cleanly(config, monkeypatch, tmp_path: Path) -> None:
+    import types as _types
+
+    import main as main_mod
+
+    state = {"n": 0}
+
+    def flaky_batch(args):
+        state["n"] += 1
+        if state["n"] == 2:
+            raise KeyboardInterrupt()
+        return 1, 1
+
+    monkeypatch.setattr(main_mod, "_run_auto_batch", flaky_batch)
+    exit_code = main_mod.cmd_auto(
+        _types.SimpleNamespace(
+            count=1, window_days=7, stop_after="", repeat=5, sleep_minutes=0
+        )
+    )
+    assert exit_code == 0, "completed work must be reported as success"
+    assert state["n"] == 2

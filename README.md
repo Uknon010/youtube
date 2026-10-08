@@ -28,6 +28,7 @@ python main.py mock-pipeline --profile long      # same demo in 16:9 long-form s
 python main.py run --topic "why local-first AI pipelines win"
 python main.py run --topic "..." --profile long  # full-length video job
 python main.py auto --count 2                   # autonomous: discover -> select -> produce
+python main.py auto --count 2 --repeat 3 --sleep-minutes 20   # continuous factory mode
 python main.py discover                         # scan free feeds, rank trending topics
 python main.py status                           # job + per-stage state
 python main.py doctor                           # environment + provider health report
@@ -201,7 +202,10 @@ incomplete one. Stage order in `app/core/enums.py` *is* the pipeline order.
 
 ## The feedback loop works before you publish
 
-`main.py analytics` shows the loop's state. Every completed job automatically
+`main.py analytics` shows the loop's state, and `auto --repeat N` runs the
+factory continuously: every batch re-discovers (novelty-filtered against
+everything already produced) and its outcomes compound into the next batch's
+ranking priors. Every completed job automatically
 records an **outcome** (quality score, duration, profile) keyed by seed topic.
 Those outcomes become *retention proxies* that feed back into `auto`/`discover`
 ranking (Laplace-smoothed, damped 2:1 in favour of real data) - so the system

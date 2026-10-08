@@ -323,15 +323,12 @@ def _gpu_health() -> tuple[bool, str]:
     return False, "no NVIDIA GPU (expected in Phase 1; CPU-only pipeline)"
 
 
-def cmd_auto(args: argparse.Namespace) -> int:
-    """Fully autonomous run: discover topics, select the best, produce videos."""
+def _run_auto_batch(args: argparse.Namespace) -> tuple[int, int]:
+    """One discover -> select -> produce batch; returns (ok, total)."""
     from app.agents import JobStore
     from app.agents.auto import run_auto_topics, select_auto_topics
 
     config = get_config()
-    if args.stop_after:
-        config.pipeline.stop_after = args.stop_after
-    config.paths.ensure()
     store = JobStore(config.paths.jobs_db)
     topics = select_auto_topics(
         config,
@@ -341,7 +338,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     )
     if not topics:
         print("no topics selected (feeds unreachable and nothing new to cover)")
-        return 1
+        return 0, 0
     print("selected topics:")
     for topic in topics:
         print(f"  [{topic.source:>9}] {topic.topic}")
@@ -355,8 +352,48 @@ def cmd_auto(args: argparse.Namespace) -> int:
             print(f"  done: {job_id} <- {topic}")
         else:
             print(f"  FAILED: {job_id} <- {topic} (see: python main.py status {job_id})")
-    print(f"\n{succeeded}/{len(results)} auto jobs completed")
-    return 0 if succeeded else 2
+    return succeeded, len(results)
+
+
+def cmd_auto(args: argparse.Namespace) -> int:
+    """Fully autonomous run: discover topics, select the best, produce videos.
+
+    ``--repeat N`` runs N batches with a pause between them: each batch
+    re-discovers (fresh scan, novelty-filtered against everything already
+    produced) and its outcomes compound into the next batch's ranking priors.
+    """
+    import time
+
+    config = get_config()
+    if args.stop_after:
+        config.pipeline.stop_after = args.stop_after
+    config.paths.ensure()
+
+    repeat = max(1, getattr(args, "repeat", 1) or 1)
+    sleep_seconds = max(0, getattr(args, "sleep_minutes", 0) or 0) * 60
+    total_ok = 0
+    total_jobs = 0
+    for batch in range(1, repeat + 1):
+        if repeat > 1:
+            print(f"\n===== auto batch {batch}/{repeat} =====")
+        try:
+            ok, produced = _run_auto_batch(args)
+        except KeyboardInterrupt:
+            print(f"\ninterrupted after batch {batch}; {total_ok}/{total_jobs} jobs completed so far")
+            return 0 if total_ok else 130
+        total_ok += ok
+        total_jobs += produced
+        if batch < repeat and sleep_seconds:
+            print(f"\nsleeping {sleep_seconds // 60}m before batch {batch + 1} (Ctrl-C to stop)")
+            try:
+                time.sleep(sleep_seconds)
+            except KeyboardInterrupt:
+                print(f"\nstopped before batch {batch + 1}; {total_ok}/{total_jobs} jobs completed")
+                return 0 if total_ok else 130
+    if total_jobs == 0:
+        return 1
+    print(f"\n{total_ok}/{total_jobs} auto jobs completed across {repeat} batch(es)")
+    return 0 if total_ok else 2
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -385,10 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
         "auto",
         help="fully autonomous: discover topics, pick the best, produce videos",
     )
-    auto.add_argument("--count", type=int, default=2, help="how many topics to produce")
+    auto.add_argument("--count", type=int, default=2, help="how many topics to produce per batch")
     auto.add_argument("--window-days", type=int, default=7)
     auto.add_argument("--stop-after", default="", help="stop after the named stage")
     auto.add_argument("--profile", default="", choices=["", "short", "long"], help="content profile")
+    auto.add_argument("--repeat", type=int, default=1, help="run N batches (re-discovering each time)")
+    auto.add_argument("--sleep-minutes", type=int, default=0, help="pause between repeated batches")
     auto.set_defaults(func=cmd_auto)
 
     status = sub.add_parser("status", help="show job(s) and stage states")

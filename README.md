@@ -81,6 +81,26 @@ YAF_TTS_PROVIDER=piper python main.py run --topic "..."   # real speech narratio
 Voice and pacing are configurable: `YAF_TTS_VOICE_ID`, `YAF_TTS_SPEED`,
 `YAF_TTS_PITCH` (see `.env.example`).
 
+### Real scriptwriting (optional, still free)
+
+The default LLM is an offline mock. For scripts genuinely written by a model,
+point the `openai` provider at any OpenAI-compatible endpoint - no SDK, no paid
+account required:
+
+```bash
+# Ollama (fully local, no key, Rs.0):
+ollama serve && ollama pull llama3.1:8b
+YAF_LLM_PROVIDER=openai \
+YAF_LLM_BASE_URL=http://localhost:11434/v1 \
+YAF_LLM_MODEL=llama3.1:8b \
+python main.py run --topic "how local models actually work"
+```
+
+Groq's free tier works identically (`YAF_LLM_BASE_URL=https://api.groq.com/openai/v1`
+plus a free `YAF_LLM_API_KEY`). The provider degrades `response_format` to plain
+prompting automatically when an endpoint rejects structured output, treats
+429/5xx as retryable, and never logs your key.
+
 ## What Phase 1 does
 
 - **Runs the whole pipeline offline, for free.** Every capability has a mock

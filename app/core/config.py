@@ -253,6 +253,22 @@ class TtsSection:
     pitch: float = 1.0
 
 
+@dataclass(slots=True)
+class LlmSection:
+    """OpenAI-compatible chat endpoint settings (Ollama, Groq, vLLM, ...).
+
+    ``api_key`` may stay empty for local servers (Ollama ignores it). The
+    default provider remains the offline mock; these values only matter when
+    ``YAF_LLM_PROVIDER=openai``.
+    """
+
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+    timeout_seconds: float = 120.0
+    json_mode: bool = True
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     """Fully resolved application configuration.
@@ -268,6 +284,7 @@ class Config:
     quality: QualitySection = field(default_factory=QualitySection)
     research: ResearchSection = field(default_factory=ResearchSection)
     tts: TtsSection = field(default_factory=TtsSection)
+    llm: LlmSection = field(default_factory=LlmSection)
     youtube: YouTubeSection = field(default_factory=YouTubeSection)
     pipeline: PipelineSection = field(default_factory=PipelineSection)
     paths: Paths = field(default_factory=lambda: Paths.build())
@@ -290,6 +307,11 @@ class Config:
             raise ConfigError("media.fps must be positive")
         if not self.media.min_duration_seconds <= self.media.target_duration_seconds <= self.media.max_duration_seconds:
             raise ConfigError("media.target_duration_seconds must lie within min/max")
+        if self.providers.llm == "openai" and not self.llm.base_url:
+            raise ConfigError(
+                "llm provider 'openai' selected but YAF_LLM_BASE_URL is empty; "
+                "set it to your endpoint (e.g. http://localhost:11434/v1 for Ollama)"
+            )
         if self.providers.editor == "ffmpeg" and not self.app.ffmpeg_binary:
             raise ConfigError("editor 'ffmpeg' selected but app.ffmpeg_binary is empty")
         if self.pipeline.enable_publishing and self.providers.publishing == "mock":
@@ -481,6 +503,7 @@ SECTIONS: dict[str, type] = {
     "quality": QualitySection,
     "research": ResearchSection,
     "tts": TtsSection,
+    "llm": LlmSection,
     "youtube": YouTubeSection,
     "pipeline": PipelineSection,
 }

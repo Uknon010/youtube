@@ -50,7 +50,11 @@ def test_env_overrides_yaml(project: Path) -> None:
 
 def test_provider_alias_env(project: Path) -> None:
     cfg = load_config(
-        env={"YAF_LLM_PROVIDER": "openai", "YAF_VIDEO_PROVIDER": "ltx"},
+        env={
+            "YAF_LLM_PROVIDER": "openai",
+            "YAF_LLM_BASE_URL": "http://localhost:11434/v1",
+            "YAF_VIDEO_PROVIDER": "ltx",
+        },
         project_root=project,
         dotenv=False,
     )

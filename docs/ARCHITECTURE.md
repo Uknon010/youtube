@@ -272,7 +272,27 @@ recording is best-effort: a locked analytics DB can never fail a render.
 
 ---
 
-## 15. What is deliberately unfinished
+## 15. The audio chain runs one filter per pass, gated by length agreement
+
+**Decision.** Loudness normalisation materialises a normalised narration track
+in its own ffmpeg pass before mixing with music, and a hard blocker
+(`video_narration_length_match`, tolerance 0.75s) compares final video length
+against measured narration length.
+
+**Why.** Dynamic-mode `loudnorm` buffers ~3s of lookahead and flushes at EOF;
+chained directly into `amix duration=first` the flush is dropped, which cut the
+final ~3 seconds of narration from *every* mixed render. The defect was found
+by real end-to-end validation (video 42.8s vs narration 45.77s) after 33
+existing checks had passed for weeks - "duration in range" is far too loose to
+notice a few lost seconds. The gate would also have caught the earlier concat
+ghost-tail bug; both are now regression-tested against real ffmpeg.
+
+**Consequences.** The normalised track doubles as an audit artifact, and the
+gate makes any future timing regression a blocker rather than a silent trim.
+
+---
+
+## 16. What is deliberately unfinished
 
 The diffusion backends (LTX, Hunyuan, Wan, hosted API), ElevenLabs hosted TTS,
 YouTube upload and YouTube Analytics are registered but raise

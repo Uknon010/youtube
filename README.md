@@ -31,6 +31,8 @@ python main.py auto --count 2                   # autonomous: discover -> select
 python main.py auto --count 2 --repeat 3 --sleep-minutes 20   # continuous factory mode
 python main.py discover                         # scan free feeds, rank trending topics
 python main.py status                           # job + per-stage state
+python main.py report                           # production report: jobs, quality, durations, disk
+python main.py analytics                         # feedback-loop state (priors, outcomes)
 python main.py doctor                           # environment + provider health report
 ```
 
@@ -199,6 +201,27 @@ environment, are redacted from logs and config dumps, and `.env` is git-ignored.
 FAILED | SKIPPED`. Stage outputs are stored as JSON the moment they succeed, so
 `resume` replays completed stages from the database and re-enters at the first
 incomplete one. Stage order in `app/core/enums.py` *is* the pipeline order.
+
+## Reliability guarantees
+
+- **No narration tail loss.** The audio chain runs loudness normalisation as
+  its own pass: a loudnorm+amix interaction used to silently cut the last ~3
+  seconds of every mixed render. A hard quality gate
+  (`video_narration_length_match`, |video - narration| <= 0.75s) now blocks
+  any render where picture and voice disagree on length.
+- **No wasted retries.** Deterministic stage failures (missing inputs,
+  originality violations, quality blockers) fail fast; only transient errors
+  (network, endpoint 5xx) consume the retry budget.
+- **No disk hoarding.** Failed edits clean their intermediates by default
+  (path logged; `YAF_MEDIA_KEEP_EDIT_INTERMEDIATES=true` restores them), and
+  the pipeline refuses to start below `YAF_PIPELINE_MIN_FREE_GB` (default 2).
+- **Per-job evidence.** Research citations, scripts, storyboards, quality
+  reports and metadata are persisted per job - a second video on the same
+  topic never overwrites the first's audit trail.
+- **Honest observability.** `main.py report` shows jobs by status and profile,
+  render vs output durations, quality pass/fail, retried stages, failure
+  reasons, resumable jobs and disk usage; proxy outcomes are labelled as
+  proxies and never presented as YouTube performance.
 
 ## The feedback loop works before you publish
 

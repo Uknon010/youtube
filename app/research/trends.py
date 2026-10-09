@@ -36,6 +36,9 @@ _WHITELIST = (
     "ai", "ml", "llm", "video", "image", "gpu", "agent", "diffusion", "tts",
     "transcription", "local", "open-source", "dataset", "inference", "pipeline",
     "robotics", "benchmark", "synthetic", "fine-tuning", "rag", "computer vision",
+    "transformer", "embedding", "quantization", "caption", "subtitle", "render",
+    "codec", "voice", "speech", "thumbnail", "retention", "pacing", "automation",
+    "shorts", "youtube", "nlp", "vision", "latency", "throughput",
 )
 
 _STOPWORDS = frozenset(
@@ -43,7 +46,11 @@ _STOPWORDS = frozenset(
     these it its as at by from we you they our their there here what which who when how why
     can could may might will would should about into over under more most other some such no
     not only own same so than too very just also has have had do does did via using new ft via
-    part vs best worst fastest gets how why what when show hn ask hn tell hn launch""".split()
+    part vs best worst fastest gets how why what when show hn ask hn tell hn launch
+    arxiv announce announced abstract paper title authors author comments subjects categories
+    preprint doi issn pdf html href http https www com org net url article item point points
+    discuss reply today yesterday tomorrow week month year daily update updated release
+    posted published submitted version""".split()
 )
 
 _WORD_RE = re.compile(r"[a-z][a-z0-9+.-]{2,}")
@@ -169,17 +176,24 @@ class TrendScanner:
         )
 
     def _phrases(self, text: str) -> set[str]:
-        """Unigram + bigram whitelist-biased phrase extraction."""
+        """Whitelisted unigrams + whitelisted-anchored bigrams.
+
+        Generic unigrams are the failure mode of feed mining: "model",
+        "framework", "while" appear in almost every abstract, so frequency
+        ranks them top and the factory ends up producing videos called
+        "models". A unigram is only a topic candidate when it is a known
+        domain term; anything else must arrive as a bigram, which is
+        inherently more specific ("video generation", "error correction").
+        """
         words = [w.lower().strip(".,;:!?()\"'") for w in _WORD_RE.findall(text.lower())]
         words = [w for w in words if w not in _STOPWORDS and len(w) > 2]
         phrases: set[str] = set()
         for word in words:
-            if word in _WHITELIST or len(word) >= 5:
+            if word in _WHITELIST:
                 phrases.add(word)
         for pair in zip(words, words[1:]):
-            bigram = f"{pair[0]} {pair[1]}"
             if any(word in _WHITELIST for word in pair):
-                phrases.add(bigram)
+                phrases.add(f"{pair[0]} {pair[1]}")
         return phrases
 
     def _recency_weight(self, published: str, now: datetime) -> float:

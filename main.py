@@ -174,6 +174,108 @@ def cmd_analytics(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(_args: argparse.Namespace) -> int:
+    """Production report: jobs, formats, durations, quality, failures, feedback, disk.
+
+    Everything shown is measured from real on-disk state (job store, outcome
+    rows, filesystem). Proxy outcomes are labelled as proxies; real YouTube
+    analytics only appear once publishing is enabled and data exists.
+    """
+    import json
+    import shutil
+    import sqlite3
+
+    from app.agents import JobStore
+    from app.analytics import build_analytics_store
+    from app.core.enums import JobStatus
+    from app.core.config import get_config
+
+    config = get_config()
+    store = JobStore(config.paths.jobs_db)
+    jobs = store.list_jobs(limit=500)
+
+    counts = {"COMPLETED": 0, "FAILED": 0, "RUNNING": 0, "PENDING": 0, "CANCELLED": 0}
+    profiles: dict[str, int] = {}
+    render_seconds: list[float] = []
+    failures: list[str] = []
+    resumable: list[str] = []
+
+    for job in jobs:
+        status = str(job["status"])
+        counts[status] = counts.get(status, 0) + 1
+        try:
+            profile = json.loads(str(job.get("config") or "{}")).get("pipeline", {}).get("profile", "short")
+        except (json.JSONDecodeError, AttributeError):
+            profile = "short"
+        profiles[profile] = profiles.get(profile, 0) + 1
+        if status == JobStatus.COMPLETED.value:
+            from datetime import datetime
+
+            try:
+                created = datetime.fromisoformat(str(job["created_at"]))
+                finished = datetime.fromisoformat(str(job["finished_at"]))
+                render_seconds.append(max(0.0, (finished - created).total_seconds()))
+            except (ValueError, TypeError):
+                pass
+        if status == JobStatus.FAILED.value:
+            error = str(job.get("error") or "unknown error")[:140]
+            failures.append(f"{job['job_id']}: {error}")
+        if status in (JobStatus.FAILED.value, JobStatus.RUNNING.value, JobStatus.PENDING.value):
+            resumable.append(str(job["job_id"]))
+
+    with sqlite3.connect(config.paths.jobs_db) as conn:
+        rows = conn.execute(
+            "SELECT job_id, stage, attempts FROM stages WHERE attempts > 1 ORDER BY attempts DESC LIMIT 10"
+        ).fetchall()
+        retried = [f"{job_id} {stage} x{attempts}" for job_id, stage, attempts in rows]
+
+    analytics = build_analytics_store(config)
+    with sqlite3.connect(analytics.db_path) as conn:
+        outcome_rows = conn.execute(
+            "SELECT quality_score, quality_passed, duration_seconds FROM job_outcomes "
+            "ORDER BY completed_at DESC LIMIT 200"
+        ).fetchall()
+    output_seconds = [float(row[2]) for row in outcome_rows]
+    quality_passed = sum(1 for row in outcome_rows if int(row[1]))
+    quality_failed = len(outcome_rows) - quality_passed
+    real_snapshots = len(analytics.latest_snapshots(limit=500))
+
+    def _fmt(values: list[float]) -> str:
+        if not values:
+            return "n/a"
+        total = sum(values)
+        return f"avg {total / len(values):.0f}s, max {max(values):.0f}s, total {total / 60:.0f}m"
+
+    usage = shutil.disk_usage(config.paths.data_root)
+
+    print("=" * 72)
+    print("PRODUCTION REPORT")
+    print("=" * 72)
+    print(f"jobs       : {len(jobs)} total | {counts['COMPLETED']} completed, "
+          f"{counts['FAILED']} failed, {counts['RUNNING']} running/paused")
+    print("profiles   : " + ", ".join(f"{name}={n}" for name, n in sorted(profiles.items())))
+    print(f"quality    : {quality_passed} passed / {quality_failed} failed (completed jobs)")
+    print(f"render wall: {_fmt(render_seconds)}")
+    print(f"output len : {_fmt(output_seconds)}")
+    print(f"feedback   : {len(outcome_rows)} proxy outcome(s) [internal quality proxies], "
+          f"{real_snapshots} real analytics snapshot(s)")
+    print(f"disk       : {usage.free / (1024**3):.1f}GB free of {usage.total / (1024**3):.1f}GB on {config.paths.data_root}")
+    if retried:
+        print("\nretried stages (attempts > 1):")
+        for line in retried:
+            print(f"  {line}")
+    if failures:
+        print(f"\nfailure reasons (latest {min(len(failures), 10)}):")
+        for line in failures[:10]:
+            print(f"  {line}")
+    if resumable:
+        print(f"\nresumable jobs ({len(resumable)}):")
+        for job_id in resumable[:10]:
+            print(f"  python main.py resume {job_id}")
+    print("=" * 72)
+    return 0
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
     from app.bootstrap import ensure_providers
 
@@ -443,6 +545,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     analytics_cmd = sub.add_parser("analytics", help="show feedback-loop state (priors, outcomes)")
     analytics_cmd.set_defaults(func=cmd_analytics)
+
+    report_cmd = sub.add_parser("report", help="production report: jobs, quality, durations, disk")
+    report_cmd.set_defaults(func=cmd_report)
 
     mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
     mock.add_argument("--topic", default=None)

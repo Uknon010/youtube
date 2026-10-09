@@ -362,3 +362,38 @@ def test_length_agreement_gate_passes_matching(config) -> None:
     )
     check = next(c for c in report.checks if c.name == "video_narration_length_match")
     assert check.passed
+
+
+# --------------------------------------------------------------------------- #
+# observability: production report reads real state, labels proxies honestly
+# --------------------------------------------------------------------------- #
+def test_report_reads_job_and_outcome_state(config, capsys) -> None:
+    from app.agents import JobStore
+    from app.analytics import build_analytics_store
+    from app.core.ids import new_id
+    from app.core.types import PipelineContext
+
+    store = JobStore(config.paths.jobs_db)
+    for topic in ("alpha report topic", "beta report topic"):
+        job_id = new_id("rep")
+        store.create_job(job_id, "short", topic)
+        store.save_context(
+            job_id,
+            PipelineContext(job_id=job_id, seed_topic=topic, config_fingerprint="t"),
+        )
+    analytics = build_analytics_store(config)
+    analytics.record_outcome(
+        job_id="rep_done", topic="alpha report topic", profile="short",
+        quality_score=0.9, quality_passed=True, duration_seconds=44.0,
+    )
+
+    import main as main_mod
+
+    assert main_mod.cmd_report(main_mod.build_parser().parse_args(["report"])) == 0
+    out = capsys.readouterr().out
+    assert "PRODUCTION REPORT" in out
+    assert "proxy outcome(s)" in out and "real analytics snapshot(s)" in out
+    assert "short=2" in out
+    assert "1 passed / 0 failed" in out
+    assert "resumable jobs (2)" in out
+    assert "GB free" in out

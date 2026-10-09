@@ -149,6 +149,7 @@ class MediaSection:
     audio_bitrate: str = "192k"
     sample_rate: int = 44100
     music_gain_db: float = -20.0
+    keep_edit_intermediates: bool = False
 
     @property
     def orientation(self) -> str:
@@ -238,6 +239,7 @@ class PipelineSection:
     stop_after: str = ""
     retry_attempts: int = 3
     seed: int | None = None
+    min_free_gb: float = 2.0
 
 
 @dataclass(slots=True)
@@ -583,6 +585,8 @@ GLOBAL_ENV_ALIASES: dict[str, tuple[str, str]] = {
     "PIPELINE_TARGET_DURATION_SECONDS": ("media", "target_duration_seconds"),
     "PIPELINE_SEED": ("pipeline", "seed"),
     "MUSIC_GAIN_DB": ("media", "music_gain_db"),
+    "MEDIA_KEEP_EDIT_INTERMEDIATES": ("media", "keep_edit_intermediates"),
+    "PIPELINE_MIN_FREE_GB": ("pipeline", "min_free_gb"),
     "YOUTUBE_CLIENT_ID": ("youtube", "client_id"),
     "YOUTUBE_CLIENT_SECRET": ("youtube", "client_secret"),
     "YOUTUBE_REFRESH_TOKEN": ("youtube", "refresh_token"),

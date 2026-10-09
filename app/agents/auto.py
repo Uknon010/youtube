@@ -48,12 +48,30 @@ class AutoTopic:
     rationale: str = ""
 
 
-def token_overlap(a: str, b: str) -> float:
-    """Jaccard overlap of two topics' word sets (punctuation-insensitive)."""
+def _tokens(text: str) -> set[str]:
+    """Normalised topic tokens: lowercase, punctuation-free, singularised.
+
+    Singularising trailing 's' (for words longer than 4 chars) makes the
+    novelty filter catch "cpu pipelines" vs "cpu pipeline"; imperfect
+    stemming only makes the filter marginally more conservative, which is
+    the safe direction for a duplicate gate.
+    """
     import re
 
-    words_a = {w for w in re.findall(r"[a-z0-9]+", a.lower()) if len(w) > 2}
-    words_b = {w for w in re.findall(r"[a-z0-9]+", b.lower()) if len(w) > 2}
+    tokens = set()
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(word) <= 2:
+            continue
+        if len(word) > 4 and word.endswith("s"):
+            word = word[:-1]
+        tokens.add(word)
+    return tokens
+
+
+def token_overlap(a: str, b: str) -> float:
+    """Jaccard overlap of two topics' normalised word sets."""
+    words_a = _tokens(a)
+    words_b = _tokens(b)
     if not words_a or not words_b:
         return 0.0
     return len(words_a & words_b) / len(words_a | words_b)
@@ -72,13 +90,11 @@ def is_novel(candidate: str, used: list[str], *, limit: float = _OVERLAP_LIMIT) 
     seeds are full sentences; Jaccard alone would let a covered phrase slip
     through as "novel".
     """
-    import re
-
-    candidate_words = {w for w in re.findall(r"[a-z0-9]+", candidate.lower()) if len(w) > 2}
+    candidate_words = _tokens(candidate)
     if not candidate_words:
         return True
     for topic in used:
-        topic_words = {w for w in re.findall(r"[a-z0-9]+", topic.lower()) if len(w) > 2}
+        topic_words = _tokens(topic)
         if not topic_words:
             continue
         if candidate_words <= topic_words:

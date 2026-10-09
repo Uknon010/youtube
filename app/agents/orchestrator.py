@@ -24,6 +24,7 @@ from app.core.enums import Capability, JobStatus, Stage, StageStatus
 from app.core.errors import QualityGateError, StageFailedError
 from app.core.logging import get_logger
 from app.core.providers.registry import get_typed
+from app.core.errors import TransientError
 from app.core.retry import RetryPolicy, run_with_retry
 from app.core.types import PipelineContext
 from app.agents.job_store import JobStore
@@ -81,6 +82,7 @@ class Pipeline:
 
         stop = stop_after or self._stop_after_from_config()
         try:
+            self._preflight_disk(job_id)
             for stage in Stage:
                 status = self.store.stage_status(job_id, stage)
                 if status is StageStatus.COMPLETED:
@@ -121,7 +123,37 @@ class Pipeline:
         return context
 
     # ------------------------------------------------------------------ #
+    def _preflight_disk(self, job_id: str) -> None:
+        """Refuse to start when the output volume is nearly full.
+
+        A render that dies on ENOSPC halfway leaves a FAILED job (resumable)
+        but wastes everything rendered so far; failing before stage 1 with a
+        clear message is cheaper for the operator and for the disk.
+        """
+        import shutil as _shutil
+
+        required_gb = max(0.0, float(self.config.pipeline.min_free_gb))
+        if required_gb <= 0:
+            return
+        free_bytes = _shutil.disk_usage(self.config.paths.data_root).free
+        free_gb = free_bytes / (1024**3)
+        if free_gb < required_gb:
+            raise StageFailedError(
+                "preflight",
+                f"only {free_gb:.1f}GB free on {self.config.paths.data_root} "
+                f"(need {required_gb:.1f}GB); free space or lower YAF_PIPELINE_MIN_FREE_GB",
+            )
+
     def _execute(self, job_id: str, stage: Stage, context: PipelineContext) -> PipelineContext:
+        """Run one stage, retrying only *transient* failures.
+
+        ``StageFailedError`` is deterministic by construction (missing
+        inputs, originality violations, quality blockers): retrying it would
+        re-execute an entire stage - a full re-render for editing, three more
+        loudness passes for quality - with the same result. Only
+        ``TransientError`` (network blips, endpoint 5xx) is worth another
+        attempt, and the retry policy bounds those.
+        """
         handler = self._handlers[stage]
         attempts = self.store.stage_attempts(job_id, stage)
         if status_failed_and_exhausted(attempts, self._retry_policy.attempts):
@@ -129,7 +161,7 @@ class Pipeline:
         self.store.mark_running(job_id, stage)
         started = time.monotonic()
         try:
-            outputs = run_with_retry(handler, self._retry_policy, (StageFailedError,), context)
+            outputs = run_with_retry(handler, self._retry_policy, (TransientError,), context)
         except StageFailedError as exc:
             self.store.mark_failed(job_id, stage, str(exc))
             raise StageFailedError(stage.value, str(exc), cause=exc.cause) from exc

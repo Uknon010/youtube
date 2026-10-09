@@ -86,6 +86,7 @@ class EditingService:
             preset=self.config.media.preset,
             crf=self.config.media.crf,
             burn_captions=Path(captions.srt_path) if (burn_captions and captions) else None,
+            extra={"keep_edit_intermediates": self.config.media.keep_edit_intermediates},
         )
         result = self.editor.render(request)
         info = result.media_info

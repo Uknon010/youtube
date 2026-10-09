@@ -488,11 +488,19 @@ def _media_info_from_probe(payload: dict, path: Path) -> MediaInfo:
 
 
 class _workspace:
-    """Temp directory next to the output, removed on success, kept on failure."""
+    """Temp directory next to the output, always removed unless configured otherwise.
+
+    A failed long-form edit can leave hundreds of MB of segment files behind;
+    keeping them by default turns repeated failures into a disk outage. The
+    path is logged before removal so an operator can reproduce the layout, and
+    ``media.keep_edit_intermediates=true`` restores keep-on-failure when
+    debugging needs the raw intermediates.
+    """
 
     def __init__(self, base: Path, request: EditRequest) -> None:
         self.base = base
         self.request = request
+        self.keep_on_failure = bool(request.extra.get("keep_edit_intermediates", False))
         self.path: Path | None = None
 
     def __enter__(self) -> Path:
@@ -501,13 +509,22 @@ class _workspace:
         return self.path
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if exc_type is None and self.path is not None:
+        if self.path is None:
+            return
+        if exc_type is None:
             shutil.rmtree(self.path, ignore_errors=True)
-        elif self.path is not None:
+            return
+        if self.keep_on_failure:
             _logger.warning(
-                "edit failed; intermediate files kept for debugging",
+                "edit failed; intermediates kept for debugging",
                 extra={"workdir": str(self.path)},
             )
+            return
+        _logger.warning(
+            "edit failed; removing intermediates to protect disk space",
+            extra={"workdir": str(self.path), "keep_edit_intermediates": False},
+        )
+        shutil.rmtree(self.path, ignore_errors=True)
 
 
 def build_timeline(

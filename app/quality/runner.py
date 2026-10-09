@@ -57,6 +57,8 @@ class QualityRunner:
     ) -> QualityReport:
         checks: list[CheckResult] = []
         checks.extend(self._media_checks(video, editor_provider))
+        if video is not None:
+            checks.extend(self._length_agreement_checks(video, narration))
         checks.extend(self._narration_checks(narration))
         checks.extend(self._script_checks(script))
         checks.extend(self._storyboard_checks(storyboard))
@@ -210,6 +212,34 @@ class QualityRunner:
                 measured=round(ratio, 3),
                 expected=f"<={limit}",
                 suggestion="trim gaps between beats or raise narration speed",
+            )
+        ]
+
+    def _length_agreement_checks(self, video: MediaInfo, narration: Narration | None) -> list[CheckResult]:
+        """Video and narration must agree on length (blocker).
+
+        Two real bugs motivated this gate: a duplicated final beat left the
+        narration file ~6s longer than the video, and a loudnorm/amix
+        interaction trimmed ~3s of narration from every mixed render. Both
+        shipped because every other check passed - duration-in-range is far
+        too loose to catch a few lost seconds.
+        """
+        if narration is None:
+            return []
+        tolerance = 0.75
+        delta = abs(video.duration_seconds - narration.duration_seconds)
+        return [
+            CheckResult(
+                name="video_narration_length_match",
+                passed=delta <= tolerance,
+                severity="blocker",
+                message=(
+                    f"video {video.duration_seconds:.2f}s vs narration "
+                    f"{narration.duration_seconds:.2f}s (delta {delta:.2f}s)"
+                ),
+                measured=round(delta, 3),
+                expected=f"<={tolerance}s",
+                suggestion="check the audio mix chain (loudnorm/amix) and beat concat",
             )
         ]
 

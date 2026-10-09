@@ -45,8 +45,16 @@ class ResearchService:
         self.provider = provider
         self.config = config
 
-    def gather(self, topic: str, *, max_sources: int | None = None) -> ResearchBundle:
-        """Research ``topic`` and return a licence-checked fact base."""
+    def gather(
+        self, topic: str, *, max_sources: int | None = None, job_id: str = ""
+    ) -> ResearchBundle:
+        """Research ``topic`` and return a licence-checked fact base.
+
+        ``job_id`` triggers a per-job audit copy of the research artifacts
+        under ``data/research/<job_id>/``. Without it, only the shared
+        topic-slug cache is written - which a second job on the same topic
+        would overwrite, destroying the first job's evidence.
+        """
         query = ResearchQuery(
             text=topic,
             max_results=max_sources or self.config.research.max_sources,
@@ -101,7 +109,7 @@ class ResearchService:
         )
         _logger.debug("fact pool", extra={"facts": list(facts)[:8]})
         bundle = bundle.model_copy(update={})
-        self._persist(bundle, allowed, facts)
+        self._persist(bundle, allowed, facts, job_id=job_id)
         return bundle
 
     # -- internals ---------------------------------------------------------- #
@@ -143,10 +151,29 @@ class ResearchService:
             permissively_licensed=doc.permissively_licensed,
         )
 
-    def _persist(self, bundle: ResearchBundle, documents: list[RetrievedDocument], facts: tuple[str, ...]) -> None:
-        """Write raw + processed research under ``data/research/<slug>``."""
+    def _persist(
+        self,
+        bundle: ResearchBundle,
+        documents: list[RetrievedDocument],
+        facts: tuple[str, ...],
+        *,
+        job_id: str = "",
+    ) -> None:
+        """Write research artifacts: topic-slug cache + per-job audit copy."""
         paths: Paths = self.config.paths
         target_dir = paths.research / _slug(bundle.topic)
+        self._write_research_dir(target_dir, bundle, documents, facts)
+        if job_id:
+            job_dir = paths.research / job_id
+            self._write_research_dir(job_dir, bundle, documents, facts)
+
+    def _write_research_dir(
+        self,
+        target_dir: Path,
+        bundle: ResearchBundle,
+        documents: list[RetrievedDocument],
+        facts: tuple[str, ...],
+    ) -> None:
         target_dir.mkdir(parents=True, exist_ok=True)
 
         import json

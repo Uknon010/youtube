@@ -263,7 +263,7 @@ class Pipeline:
 
         topic = ctx.selection.title if ctx.selection else ctx.seed_topic
         service = build_research_service(self.config)
-        bundle = service.gather(topic)
+        bundle = service.gather(topic, job_id=ctx.job_id)
         return {"research": bundle}
 
     def _stage_scripting(self, ctx: PipelineContext) -> dict[str, object]:

@@ -11,7 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.core.config import Config
-from app.core.ffmpeg import concat_demuxer, run_ffmpeg
+from app.core.ffmpeg import run_ffmpeg
 from app.core.enums import Capability
 from app.core.ids import slugify
 from app.core.logging import get_logger
@@ -105,13 +105,28 @@ class VoiceService:
         return VoiceSpec(voice_id=wanted)
 
     @staticmethod
+    @staticmethod
     def _concat(segments: list[tuple[Path, float]], output: Path) -> None:
+        """Concatenate per-beat WAVs losslessly.
+
+        The concat list intentionally carries NO ``duration`` directives and
+        does NOT repeat the last file: that recipe exists for single-frame
+        *images*, where the demuxer must be told how long a frame lasts. For
+        audio files each entry already has a natural duration, and repeating
+        the last file re-appends its full length - which used to leave a
+        duplicated final beat on disk (narration.wav ~6s longer than the
+        video) even though every downstream stage agreed on the correct
+        time because the mux trims with ``-shortest``.
+        """
         if not segments:
             raise ValueError("cannot concatenate an empty narration list")
         if len(segments) == 1:
             output.write_bytes(segments[0][0].read_bytes())
             return
-        list_file = concat_demuxer(segments)
+        list_file = output.parent / "concat.txt"
+        lines = ["ffconcat version 1.0"]
+        lines += [f"file '{Path(path).as_posix()}'" for path, _ in segments]
+        list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
         run_ffmpeg(
             [
                 "-f", "concat",

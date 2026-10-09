@@ -243,15 +243,34 @@ class FFmpegEditor(VideoEditor):
             )
             return target
 
+        narration_track: Path | None = None
+        if narration_ok:
+            # Loudnorm runs as its OWN pass. In dynamic (single-pass) mode it
+            # buffers a ~3s lookahead and flushes at EOF; chained directly
+            # into ``amix duration=first`` the flush is dropped, which used
+            # to cut the last ~3 seconds of narration from every mixed
+            # render. A separate pass materialises the full normalised
+            # track before any mixing, and doubles as an audit artifact.
+            narration_track = work / "narration_normalised.wav"
+            run_ffmpeg(
+                [
+                    "-i", str(narration),
+                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                    "-ar", "44100",
+                    "-c:a", "pcm_s16le",
+                    str(narration_track),
+                ],
+                timeout=900,
+            )
+
         inputs: list[str] = []
         filters: list[str] = []
         labels: list[str] = []
         stream_index = 0
 
-        if narration_ok:
-            inputs += ["-i", str(narration)]
-            filters.append(f"[{stream_index}:a]loudnorm=I=-14:TP=-1.5:LRA=11[na]")
-            labels.append("[na]")
+        if narration_track is not None:
+            inputs += ["-i", str(narration_track)]
+            labels.append("[0:a]")
             stream_index += 1
         if music_ok:
             inputs += ["-stream_loop", "-1", "-i", str(music)]
@@ -260,7 +279,9 @@ class FFmpegEditor(VideoEditor):
             stream_index += 1
 
         if len(labels) == 1:
-            filters.append(f"{labels[0]}aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo[out]")
+            filters.append(
+                f"{labels[0]}aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo[out]"
+            )
         else:
             filters.append(
                 f"{labels[0]}{labels[1]}"
@@ -275,8 +296,8 @@ class FFmpegEditor(VideoEditor):
             "-c:a", "pcm_s16le",
             "-ar", "44100",
         ]
-        if narration_ok:
-            args += ["-t", f"{self._probe_duration(narration):.3f}"]  # type: ignore[arg-type]
+        if narration_track is not None:
+            args += ["-t", f"{self._probe_duration(narration_track):.3f}"]
         else:
             args += ["-t", "60"]
         args += [str(target)]

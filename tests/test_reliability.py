@@ -211,3 +211,154 @@ def test_tokens_singularize_long_words_only() -> None:
 def test_distinct_topics_remain_novel() -> None:
     assert is_novel("vertical shorts pacing", ["cpu pipelines explained"])
     assert is_novel("piper voice tuning", ["how thumbnails change click rates"])
+
+
+# --------------------------------------------------------------------------- #
+# Fix 5: research artifacts are per-job, not a shared topic cache
+# --------------------------------------------------------------------------- #
+def test_two_jobs_same_topic_keep_independent_citations(config) -> None:
+    """A second job on the same topic must not destroy the first's evidence."""
+    import json
+
+    from app.research.service import ResearchService
+    from app.research.sources.mock import MockResearchProvider
+
+    svc = ResearchService(MockResearchProvider(), config)
+    first = svc.gather("shared topic evidence", job_id="job_a")
+    second = svc.gather("shared topic evidence", job_id="job_b")
+
+    research = config.paths.research
+    cache = research / "shared-topic-evidence"
+    assert (cache / "citations.json").is_file(), "topic cache still written"
+    for job in ("job_a", "job_b"):
+        per_job = research / job / "citations.json"
+        assert per_job.is_file(), f"{job} must have its own audit copy"
+        rows = json.loads(per_job.read_text())
+        assert len(rows) == len(second.fact_provenance)
+    # tampering with one job's copy must not affect the other
+    (research / "job_a" / "citations.json").write_text("[]")
+    assert json.loads((research / "job_b" / "citations.json").read_text())
+
+
+def test_gather_without_job_id_writes_cache_only(config) -> None:
+    from app.research.service import ResearchService
+    from app.research.sources.mock import MockResearchProvider
+
+    svc = ResearchService(MockResearchProvider(), config)
+    svc.gather("cache only topic")
+    assert (config.paths.research / "cache-only-topic" / "citations.json").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# Fix 6: narration WAV must not carry a duplicated last beat
+# --------------------------------------------------------------------------- #
+def test_narration_wav_duration_matches_reported(config, tmp_path: Path) -> None:
+    """The on-disk narration must equal the reported duration exactly.
+
+    Regression: the concat list used the image-oriented repeat-last-file
+    recipe, which for audio re-appends the final beat's full length - a
+    ~6s ghost tail on disk while every in-memory record said otherwise.
+    """
+    import wave
+
+    from app.scripting import build_script_generator
+    from app.voice import build_voice_service
+
+    research = __import__("app.core.types", fromlist=["ResearchBundle"]).ResearchBundle(topic="concat bug")
+    script = build_script_generator(config).generate(research)
+    service = build_voice_service(config)
+    narration = service.narrate(script, output_path=tmp_path / "narration.wav")
+
+    with wave.open(str(tmp_path / "narration.wav"), "rb") as handle:
+        file_seconds = handle.getnframes() / handle.getframerate()
+    assert file_seconds == pytest.approx(narration.duration_seconds, abs=0.05), (
+        f"file {file_seconds:.2f}s vs reported {narration.duration_seconds:.2f}s"
+    )
+    assert narration.duration_seconds == pytest.approx(narration.beat_offsets[-1], abs=0.05)
+
+
+# --------------------------------------------------------------------------- #
+# Fix 7: loudnorm+amix trimmed ~3s of narration; length gate now blocks it
+# --------------------------------------------------------------------------- #
+@pytest.mark.ffmpeg
+def test_audio_mix_preserves_narration_length(tmp_path: Path) -> None:
+    """The exact mix chain must not lose the narration tail (regression).
+
+    loudnorm in dynamic mode buffers ~3s of lookahead; chained directly into
+    amix duration=first the EOF flush was dropped. The editor now runs
+    loudnorm as its own pass; this test guards the real ffmpeg behaviour.
+    """
+    import wave
+
+    from app.core.ffmpeg import run_ffmpeg
+    from app.editing.ffmpeg_editor import FFmpegEditor
+
+    editor = FFmpegEditor()
+    work = tmp_path / "work"
+    work.mkdir()
+
+    narration = tmp_path / "narration.wav"
+    with wave.open(str(narration), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(44100)
+        handle.writeframes(b"\x00\x40" * 44100 * 12)  # 12s of tone
+    music = tmp_path / "music.wav"
+    with wave.open(str(music), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(44100)
+        handle.writeframes(b"\x00\x20" * 44100 * 12)
+
+    from app.core.providers.base import EditRequest, TimelineItem
+
+    request = EditRequest(
+        timeline=[TimelineItem(asset_path=narration, kind="image", duration_seconds=12.0)],
+        output_path=tmp_path / "out.mp4",
+        narration_path=narration,
+        music_path=music,
+    )
+    mixed = editor._mix_audio(request, work)  # noqa: SLF001 - testing the pass itself
+    info = editor.probe(mixed)
+    assert info.duration_seconds == pytest.approx(12.0, abs=0.2), (
+        f"mix lost {(12.0 - info.duration_seconds):.2f}s of narration"
+    )
+
+
+def test_length_agreement_gate_blocks_mismatch(config) -> None:
+    from app.quality import build_quality_runner
+    from app.core.types import MediaInfo
+
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=MediaInfo(
+            path="/tmp/x.mp4", duration_seconds=42.8, width=1080, height=1920,
+            fps=30.0, has_video=True, has_audio=True,
+        ),
+        narration=__import__("app.core.types", fromlist=["Narration"]).Narration(
+            audio_path="/tmp/n.wav", duration_seconds=45.77,
+        ),
+        script=None, storyboard=None, captions=None, music=None,
+        thumbnail=None, metadata=None,
+    )
+    check = next(c for c in report.checks if c.name == "video_narration_length_match")
+    assert not check.passed and check.severity == "blocker"
+    assert not report.passed
+
+
+def test_length_agreement_gate_passes_matching(config) -> None:
+    from app.quality import build_quality_runner
+    from app.core.types import MediaInfo, Narration
+
+    runner = build_quality_runner(config)
+    report = runner.run(
+        video=MediaInfo(
+            path="/tmp/x.mp4", duration_seconds=45.7, width=1080, height=1920,
+            fps=30.0, has_video=True, has_audio=True,
+        ),
+        narration=Narration(audio_path="/tmp/n.wav", duration_seconds=45.77),
+        script=None, storyboard=None, captions=None, music=None,
+        thumbnail=None, metadata=None,
+    )
+    check = next(c for c in report.checks if c.name == "video_narration_length_match")
+    assert check.passed

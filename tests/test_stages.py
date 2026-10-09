@@ -344,7 +344,7 @@ def test_quality_runner_passes_good_render(config, tmp_path: Path) -> None:
     srt_file.write_text("1\n00:00:00,000 --> 00:00:02,000\nhello\n", encoding="utf-8")
     video = MediaInfo(
         path=str(video_file),
-        duration_seconds=44.0,
+        duration_seconds=40.0,
         width=1080,
         height=1920,
         fps=30.0,

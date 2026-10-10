@@ -276,6 +276,45 @@ def cmd_report(_args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ingest(args: argparse.Namespace) -> int:
+    """Register manually exported assets (Flow/Whisk etc.) with licence evidence.
+
+    Flow and Whisk have no public API - this is the supported manual workflow:
+    you export files from the UI, then register them here. Each asset is
+    validated (readable, sane dimensions), copied under data/ingest/, and
+    recorded in the manifest with licence + attribution so provenance is
+    auditable end to end.
+    """
+    from app.visuals.ingested import ingest_root, ingest_asset
+
+    config = get_config()
+    config.paths.ensure()
+    registered, failed = [], []
+    for raw_path in args.paths:
+        try:
+            asset = ingest_asset(
+                config,
+                Path(raw_path),
+                licence=args.license,
+                attribution=args.attribution or "",
+                title=args.title or "",
+                source_note=args.source or "",
+            )
+            registered.append(asset)
+        except Exception as exc:  # noqa: BLE001 - report per-file, keep batch going
+            failed.append(f"{raw_path}: {exc}")
+    for asset in registered:
+        print(f"  OK    {asset.asset_id}  [{asset.kind}] {asset.license}  {asset.width}x{asset.height}  {asset.title}")
+    for line in failed:
+        print(f"  FAIL  {line}", file=sys.stderr)
+    print(
+        f"\n{len(registered)} registered, {len(failed)} refused. "
+        f"Library: {ingest_root(config)}\n"
+        f"Use it: YAF_IMAGE_PROVIDER=ingested (and YAF_VIDEO_PROVIDER=ingested for clips)."
+    )
+    return 0 if not failed else 1
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
     from app.bootstrap import ensure_providers
 
@@ -548,6 +587,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     report_cmd = sub.add_parser("report", help="production report: jobs, quality, durations, disk")
     report_cmd.set_defaults(func=cmd_report)
+
+    ingest = sub.add_parser(
+        "ingest",
+        help="register manually exported assets (Flow/Whisk) with licence evidence",
+    )
+    ingest.add_argument("paths", nargs="+", help="image/video files to register")
+    ingest.add_argument("--license", required=True,
+                        help="cc0 | public_domain | cc_by | permitted (evidence is mandatory)")
+    ingest.add_argument("--attribution", default="", help="required for cc_by")
+    ingest.add_argument("--title", default="", help="human-readable asset title")
+    ingest.add_argument("--source", default="", help="where it came from (e.g. 'Flow export 2026-10-10')")
+    ingest.set_defaults(func=cmd_ingest)
 
     mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
     mock.add_argument("--topic", default=None)

@@ -22,6 +22,7 @@ from app.video_generation.compute import (
     lightning_backend,
     runpod_backend,
 )
+from app.video_generation.ingested import IngestedVideoProvider
 from app.video_generation.mock import MockVideoProvider
 from app.video_generation.service import (
     VideoGenerationService,
@@ -35,6 +36,7 @@ __all__ = [
     "DiffusionVideoProvider",
     "HostedApiVideoProvider",
     "HunyuanVideoProvider",
+    "IngestedVideoProvider",
     "LocalComputeBackend",
     "LTXVideoProvider",
     "MockVideoProvider",

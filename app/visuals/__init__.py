@@ -8,11 +8,14 @@ from app.visuals.backends import (
     SDXLImageProvider,
     StabilityImageProvider,
 )
+from app.visuals.ingested import IngestedImageProvider, ingest_asset
 from app.visuals.mock_image import MockImageProvider
 from app.visuals.service import VisualService, build_visual_service
 
 __all__ = [
     "ComfyUIImageProvider",
+    "IngestedImageProvider",
+    "ingest_asset",
     "MockImageProvider",
     "SD15ImageProvider",
     "SDXLImageProvider",

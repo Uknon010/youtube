@@ -104,6 +104,22 @@ plus a free `YAF_LLM_API_KEY`). The provider degrades `response_format` to plain
 prompting automatically when an endpoint rejects structured output, treats
 429/5xx as retryable, and never logs your key.
 
+### Google Gemini (official Developer API)
+
+```bash
+export GEMINI_API_KEY=...        # create free at aistudio.google.com/apikey
+YAF_LLM_PROVIDER=gemini \
+YAF_LLM_MODEL=gemini-2.5-flash \
+python main.py run --topic "how gemini writes scripts"
+```
+
+The adapter talks to Google's documented REST endpoint with plain `requests`
+(no SDK dependency), maps assistant messages to Gemini's `model` role, uses
+`responseMimeType: application/json` for structured output with automatic
+fallback, treats 429/5xx as retryable, verifies model *availability* through
+the models endpoint, and never logs your key. Free-tier quotas are enforced by
+Google per project - this code never claims a quota, never touches billing.
+
 ## What Phase 1 does
 
 - **Runs the whole pipeline offline, for free.** Every capability has a mock

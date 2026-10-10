@@ -314,6 +314,12 @@ class Config:
                 "llm provider 'openai' selected but YAF_LLM_BASE_URL is empty; "
                 "set it to your endpoint (e.g. http://localhost:11434/v1 for Ollama)"
             )
+        if self.providers.llm == "gemini" and not self.llm.api_key:
+            raise ConfigError(
+                "llm provider 'gemini' selected but no API key: set GEMINI_API_KEY "
+                "(create one free at aistudio.google.com/apikey; no credit card "
+                "needed for the key itself)"
+            )
         if self.providers.editor == "ffmpeg" and not self.app.ffmpeg_binary:
             raise ConfigError("editor 'ffmpeg' selected but app.ffmpeg_binary is empty")
         if self.pipeline.enable_publishing and self.providers.publishing == "mock":
@@ -566,6 +572,10 @@ def load_config(
         jobs_root=Path(jobs_root).parent if jobs_root else (root / "jobs"),
     )
 
+    # Google-standard env name (no YAF_ prefix) maps onto the alias table.
+    if "GEMINI_API_KEY" in environ and f"{ENV_PREFIX}GEMINI_API_KEY" not in environ:
+        environ[f"{ENV_PREFIX}GEMINI_API_KEY"] = environ["GEMINI_API_KEY"]
+
     config = Config(paths=paths, **sections)
     _apply_provider_aliases(config.providers, environ, strict=strict)
     _apply_cross_section_aliases(config, environ, strict=strict)
@@ -587,6 +597,7 @@ GLOBAL_ENV_ALIASES: dict[str, tuple[str, str]] = {
     "MUSIC_GAIN_DB": ("media", "music_gain_db"),
     "MEDIA_KEEP_EDIT_INTERMEDIATES": ("media", "keep_edit_intermediates"),
     "PIPELINE_MIN_FREE_GB": ("pipeline", "min_free_gb"),
+    "GEMINI_API_KEY": ("llm", "api_key"),
     "YOUTUBE_CLIENT_ID": ("youtube", "client_id"),
     "YOUTUBE_CLIENT_SECRET": ("youtube", "client_secret"),
     "YOUTUBE_REFRESH_TOKEN": ("youtube", "refresh_token"),

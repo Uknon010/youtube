@@ -40,6 +40,10 @@ data/thumbnails/*
 !data/thumbnails/.gitkeep
 data/published/*
 !data/published/.gitkeep
+data/ingest/*
+!data/ingest/.gitkeep
+data/exports/*
+!data/exports/.gitkeep
 data/cache/
 
 # --- Job / analytics state ---------------------------------------------------

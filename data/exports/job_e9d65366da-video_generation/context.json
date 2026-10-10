@@ -1,0 +1,370 @@
+{
+  "job_id": "job_e9d65366da",
+  "seed_topic": "worker handoff smoke",
+  "config_fingerprint": "e822dbb46f99bbe3",
+  "selection": {
+    "selected": {
+      "title": "worker handoff smoke: Myth-busting",
+      "angle": "Three claims about worker handoff smoke that do not survive contact with practice",
+      "audience": "self-taught builders and tech-curious beginners",
+      "keywords": [
+        "worker",
+        "handoff",
+        "smoke",
+        "explained",
+        "beginner",
+        "2026"
+      ],
+      "novelty_score": 0.88,
+      "demand_score": 0.72,
+      "feasibility_score": 0.74,
+      "safety_score": 1.0,
+      "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+      "source_hint": "research_bundle"
+    },
+    "runner_up": {
+      "title": "worker handoff smoke: Build-it",
+      "angle": "Build a minimal working worker handoff smoke setup from scratch, no paid tools",
+      "audience": "self-taught builders and tech-curious beginners",
+      "keywords": [
+        "worker",
+        "handoff",
+        "smoke",
+        "explained",
+        "beginner",
+        "2026"
+      ],
+      "novelty_score": 0.74,
+      "demand_score": 0.79,
+      "feasibility_score": 0.81,
+      "safety_score": 1.0,
+      "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+      "source_hint": "research_bundle"
+    },
+    "candidates": [
+      {
+        "title": "worker handoff smoke: Myth-busting",
+        "angle": "Three claims about worker handoff smoke that do not survive contact with practice",
+        "audience": "self-taught builders and tech-curious beginners",
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke",
+          "explained",
+          "beginner",
+          "2026"
+        ],
+        "novelty_score": 0.88,
+        "demand_score": 0.72,
+        "feasibility_score": 0.74,
+        "safety_score": 1.0,
+        "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+        "source_hint": "research_bundle"
+      },
+      {
+        "title": "worker handoff smoke: Build-it",
+        "angle": "Build a minimal working worker handoff smoke setup from scratch, no paid tools",
+        "audience": "self-taught builders and tech-curious beginners",
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke",
+          "explained",
+          "beginner",
+          "2026"
+        ],
+        "novelty_score": 0.74,
+        "demand_score": 0.79,
+        "feasibility_score": 0.81,
+        "safety_score": 1.0,
+        "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+        "source_hint": "research_bundle"
+      },
+      {
+        "title": "worker handoff smoke: Mechanism",
+        "angle": "Explain the actual mechanism behind worker handoff smoke, step by step",
+        "audience": "self-taught builders and tech-curious beginners",
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke",
+          "explained",
+          "beginner",
+          "2026"
+        ],
+        "novelty_score": 0.82,
+        "demand_score": 0.61,
+        "feasibility_score": 0.88,
+        "safety_score": 1.0,
+        "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+        "source_hint": "research_bundle"
+      },
+      {
+        "title": "worker handoff smoke: Comparison",
+        "angle": "Compare the open and hosted ways to do worker handoff smoke in 2026",
+        "audience": "self-taught builders and tech-curious beginners",
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke",
+          "explained",
+          "beginner",
+          "2026"
+        ],
+        "novelty_score": 0.66,
+        "demand_score": 0.68,
+        "feasibility_score": 0.77,
+        "safety_score": 1.0,
+        "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+        "source_hint": "research_bundle"
+      },
+      {
+        "title": "worker handoff smoke: Cost",
+        "angle": "What worker handoff smoke really costs to run for one month",
+        "audience": "self-taught builders and tech-curious beginners",
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke",
+          "explained",
+          "beginner",
+          "2026"
+        ],
+        "novelty_score": 0.71,
+        "demand_score": 0.58,
+        "feasibility_score": 0.83,
+        "safety_score": 1.0,
+        "rationale": "Original framing derived from permitted research about worker handoff smoke.",
+        "source_hint": "research_bundle"
+      }
+    ],
+    "performance_prior": {}
+  },
+  "research": {
+    "topic": "worker handoff smoke: Myth-busting",
+    "sources": [
+      {
+        "source_id": "mock-1",
+        "title": "worker handoff smoke: Myth-busting overview",
+        "url": "mock://research/1?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2023-06-15",
+        "summary": "A concise introduction to worker handoff smoke: Myth-busting covering its definition, scope and why it matters today.",
+        "key_facts": [
+          "A concise introduction to worker handoff smoke: Myth-busting covering its definition, scope and why it matters today."
+        ],
+        "excerpt": "A concise introduction to worker handoff smoke: Myth-busting covering its definition, scope and why it matters today.",
+        "word_count": 17,
+        "permissively_licensed": true
+      },
+      {
+        "source_id": "mock-2",
+        "title": "How worker handoff smoke: Myth-busting works",
+        "url": "mock://research/2?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2022-08-17",
+        "summary": "worker handoff smoke: Myth-busting is implemented as a sequence of well-understood steps; the trade-offs are documented in the open literature.",
+        "key_facts": [
+          "worker handoff smoke: Myth-busting is implemented as a sequence of well-understood steps; the trade-offs are documented in the open literature."
+        ],
+        "excerpt": "worker handoff smoke: Myth-busting is implemented as a sequence of well-understood steps; the trade-offs are documented in the open literature.",
+        "word_count": 20,
+        "permissively_licensed": true
+      },
+      {
+        "source_id": "mock-3",
+        "title": "worker handoff smoke: Myth-busting limitations",
+        "url": "mock://research/3?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2021-04-13",
+        "summary": "Known limitations of worker handoff smoke: Myth-busting include compute cost, latency and uneven quality on edge cases.",
+        "key_facts": [
+          "Known limitations of worker handoff smoke: Myth-busting include compute cost, latency and uneven quality on edge cases."
+        ],
+        "excerpt": "Known limitations of worker handoff smoke: Myth-busting include compute cost, latency and uneven quality on edge cases.",
+        "word_count": 17,
+        "permissively_licensed": true
+      },
+      {
+        "source_id": "mock-4",
+        "title": "worker handoff smoke: Myth-busting recent developments",
+        "url": "mock://research/4?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2022-09-18",
+        "summary": "Recent public releases in the worker handoff smoke: Myth-busting ecosystem have shifted the practical guidance for small teams.",
+        "key_facts": [
+          "Recent public releases in the worker handoff smoke: Myth-busting ecosystem have shifted the practical guidance for small teams."
+        ],
+        "excerpt": "Recent public releases in the worker handoff smoke: Myth-busting ecosystem have shifted the practical guidance for small teams.",
+        "word_count": 18,
+        "permissively_licensed": true
+      },
+      {
+        "source_id": "mock-5",
+        "title": "worker handoff smoke: Myth-busting measurable impact",
+        "url": "mock://research/5?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2024-01-10",
+        "summary": "Practitioners report measurable changes in throughput and quality when adopting current worker handoff smoke: Myth-busting practice.",
+        "key_facts": [
+          "Practitioners report measurable changes in throughput and quality when adopting current worker handoff smoke: Myth-busting practice."
+        ],
+        "excerpt": "Practitioners report measurable changes in throughput and quality when adopting current worker handoff smoke: Myth-busting practice.",
+        "word_count": 16,
+        "permissively_licensed": true
+      },
+      {
+        "source_id": "mock-6",
+        "title": "worker handoff smoke: Myth-busting tooling landscape",
+        "url": "mock://research/6?topic=worker+handoff+smoke:+Myth-busting",
+        "publisher": "mock-reference-corpus",
+        "license": "permitted",
+        "published_at": "2021-03-12",
+        "summary": "Open-source tooling around worker handoff smoke: Myth-busting is abundant; local-first pipelines remain the lowest-cost starting point.",
+        "key_facts": [
+          "Open-source tooling around worker handoff smoke: Myth-busting is abundant; local-first pipelines remain the lowest-cost starting point."
+        ],
+        "excerpt": "Open-source tooling around worker handoff smoke: Myth-busting is abundant; local-first pipelines remain the lowest-cost starting point.",
+        "word_count": 16,
+        "permissively_licensed": true
+      }
+    ],
+    "provider": "mock",
+    "retrieved_at": "2026-10-10T17:15:57.337+00:00",
+    "notes": "Facts only. Source text is reference material and must not be republished, paraphrased at length, or used as footage.",
+    "gaps": [],
+    "fact_provenance": [
+      {
+        "fact": "A concise introduction to worker handoff smoke: Myth-busting covering its definition, scope and why it matters today.",
+        "source_ids": [
+          "mock-1"
+        ],
+        "corroborated": false
+      },
+      {
+        "fact": "worker handoff smoke: Myth-busting is implemented as a sequence of well-understood steps; the trade-offs are documented in the open literature.",
+        "source_ids": [
+          "mock-2"
+        ],
+        "corroborated": false
+      },
+      {
+        "fact": "Known limitations of worker handoff smoke: Myth-busting include compute cost, latency and uneven quality on edge cases.",
+        "source_ids": [
+          "mock-3"
+        ],
+        "corroborated": false
+      },
+      {
+        "fact": "Recent public releases in the worker handoff smoke: Myth-busting ecosystem have shifted the practical guidance for small teams.",
+        "source_ids": [
+          "mock-4"
+        ],
+        "corroborated": false
+      },
+      {
+        "fact": "Practitioners report measurable changes in throughput and quality when adopting current worker handoff smoke: Myth-busting practice.",
+        "source_ids": [
+          "mock-5"
+        ],
+        "corroborated": false
+      },
+      {
+        "fact": "Open-source tooling around worker handoff smoke: Myth-busting is abundant; local-first pipelines remain the lowest-cost starting point.",
+        "source_ids": [
+          "mock-6"
+        ],
+        "corroborated": false
+      }
+    ]
+  },
+  "script": {
+    "topic": "worker handoff smoke: Myth-busting",
+    "title_working": "worker handoff smoke: Myth-busting: the part nobody explains",
+    "hook": "Here's the worker handoff smoke: Myth-busting mistake that costs teams the most time.",
+    "beats": [
+      {
+        "label": "hook",
+        "narration": "Here's the worker handoff smoke: Myth-busting mistake that costs teams the most time.",
+        "on_screen_text": "Wait, what?",
+        "approx_seconds": 3.0,
+        "keywords": [
+          "worker",
+          "handoff",
+          "smoke:",
+          "myth-busting",
+          "explained",
+          "beginner",
+          "2026"
+        ]
+      },
+      {
+        "label": "context",
+        "narration": "Quick context first. Most explanations of worker handoff smoke: Myth-busting drown you in details before the one decision that actually matters.",
+        "on_screen_text": "Context",
+        "approx_seconds": 6.0,
+        "keywords": [
+          "context"
+        ]
+      },
+      {
+        "label": "core_1",
+        "narration": "Step one: strip worker handoff smoke: Myth-busting down to the mechanism. Once you see the moving parts, the jargon stops mattering.",
+        "on_screen_text": "Step 1",
+        "approx_seconds": 7.0,
+        "keywords": [
+          "mechanism"
+        ]
+      },
+      {
+        "label": "core_2",
+        "narration": "Step two: run the cheapest version that could possibly work. A small local setup teaches you more in a weekend than a month of comparisons.",
+        "on_screen_text": "Step 2",
+        "approx_seconds": 7.0,
+        "keywords": [
+          "cheap",
+          "local"
+        ]
+      },
+      {
+        "label": "payoff",
+        "narration": "That is the whole trick behind worker handoff smoke: Myth-busting: one clear decision, then everything downstream gets easier.",
+        "on_screen_text": "The takeaway",
+        "approx_seconds": 5.0,
+        "keywords": [
+          "takeaway"
+        ]
+      },
+      {
+        "label": "cta",
+        "narration": "If this clicked, tell me in the comments - it changes what I break down next.",
+        "on_screen_text": "Comment below",
+        "approx_seconds": 4.0,
+        "keywords": [
+          "cta"
+        ]
+      }
+    ],
+    "target_duration_seconds": 45.0,
+    "originality_statement": "Written from scratch by this pipeline. Research facts were used to check claims only; no source wording appears in the narration.",
+    "tone": "energetic, concrete, no hype",
+    "cta": "Ask a question in the comments."
+  },
+  "storyboard": null,
+  "narration": null,
+  "visuals": [],
+  "clips": [],
+  "captions": null,
+  "music": null,
+  "thumbnail": null,
+  "metadata": null,
+  "final_video": null,
+  "quality": null,
+  "receipt": null,
+  "extras": {}
+}

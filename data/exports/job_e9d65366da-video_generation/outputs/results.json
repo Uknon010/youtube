@@ -1,0 +1,1 @@
+{"clips": [{"shot_id": "shot-01", "file": "shot-01.mp4", "duration_seconds": 2.0, "fps": 12, "width": 320, "height": 568, "provider": "colab-worker", "model": "smoke-test", "prompt": "smoke b-roll"}]}

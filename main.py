@@ -315,6 +315,35 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0 if not failed else 1
 
 
+def cmd_worker_export(args: argparse.Namespace) -> int:
+    """Package a job's stage for a remote worker (Colab): context + assets + checksums."""
+    from app.agents import JobStore, export_job_bundle
+    from app.core.enums import Stage
+
+    config = get_config()
+    store = JobStore(config.paths.jobs_db)
+    report = export_job_bundle(config, store, args.job_id, Stage(args.stage))
+    print(f"bundle ready: {report.path}")
+    print(f"  job={report.job_id} stage={report.stage} files={report.files}")
+    print("Next: upload the bundle to your worker (e.g. Colab via Drive), run the")
+    print("stage there, place outputs + results.json in outputs/, then run:")
+    print(f"  python main.py worker-import {report.path} --job {report.job_id} --stage {report.stage}")
+    return 0
+
+
+def cmd_worker_import(args: argparse.Namespace) -> int:
+    """Verify a worker bundle (checksums) and mark the stage completed locally."""
+    from app.agents import JobStore, import_job_bundle
+    from app.core.enums import Stage
+
+    config = get_config()
+    store = JobStore(config.paths.jobs_db)
+    job_id, clips = import_job_bundle(config, store, Path(args.bundle), args.job_id, Stage(args.stage))
+    print(f"imported {clips} clip(s) for {job_id}; stage {args.stage} marked COMPLETED")
+    print(f"continue locally: python main.py resume {job_id}")
+    return 0
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
     from app.bootstrap import ensure_providers
 
@@ -599,6 +628,17 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--title", default="", help="human-readable asset title")
     ingest.add_argument("--source", default="", help="where it came from (e.g. 'Flow export 2026-10-10')")
     ingest.set_defaults(func=cmd_ingest)
+
+    worker_export = sub.add_parser("worker-export", help="package a job stage for a remote worker (Colab)")
+    worker_export.add_argument("job_id")
+    worker_export.add_argument("--stage", default="video_generation")
+    worker_export.set_defaults(func=cmd_worker_export)
+
+    worker_import = sub.add_parser("worker-import", help="verify a worker bundle and mark the stage completed")
+    worker_import.add_argument("bundle")
+    worker_import.add_argument("--job", dest="job_id", required=True)
+    worker_import.add_argument("--stage", default="video_generation")
+    worker_import.set_defaults(func=cmd_worker_import)
 
     mock = sub.add_parser("mock-pipeline", help="run the offline end-to-end demo")
     mock.add_argument("--topic", default=None)

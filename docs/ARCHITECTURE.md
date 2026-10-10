@@ -292,7 +292,32 @@ gate makes any future timing regression a blocker rather than a silent trim.
 
 ---
 
-## 16. What is deliberately unfinished
+## 16. Google integrations: real API where one exists, honesty where it doesn't
+
+**Decision.** Gemini connects through its official Developer REST API as an
+`LLMProvider` (no SDK dependency, key from the environment, model availability
+verified via the models endpoint, never a quota claim). Flow and Whisk have no
+supported public API, so visual assets arrive through a **manual ingest
+workflow** with licence evidence - not a fake "integration". Colab is a
+**temporary worker**, integrated as a checksummed job-bundle handoff that
+reuses the JobStore rather than adding a queue or database.
+
+**Why.** "Do not assume Pro subscription = API access" held up against the
+live documentation: Flow is invite/waitlist with a project-scoped backend,
+Whisk is a Labs UI experiment. The mission's fallback (manual ingestion with
+validation, metadata and job registration) is the only honest option, and it
+carries the same licence gates as the rest of the pipeline. The worker
+handoff honours Colab's reality - no inbound endpoint, ephemeral runtime - by
+being pull-based and stateless.
+
+**Consequences.** All three additions are behind existing seams: capability
+registry (`llm: gemini`, `image: ingested`, `video: ingested`) and existing CLI
+surface (`ingest`, `worker-export`, `worker-import`). Nothing required a new
+framework, and mock mode remains the default everywhere.
+
+---
+
+## 17. What is deliberately unfinished
 
 The diffusion backends (LTX, Hunyuan, Wan, hosted API), ElevenLabs hosted TTS,
 YouTube upload and YouTube Analytics are registered but raise

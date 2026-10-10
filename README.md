@@ -239,6 +239,31 @@ incomplete one. Stage order in `app/core/enums.py` *is* the pipeline order.
   reasons, resumable jobs and disk usage; proxy outcomes are labelled as
   proxies and never presented as YouTube performance.
 
+## Manual visual assets (Flow / Whisk exports)
+
+Google Flow and Whisk have no public API (Flow is invite/waitlist; Whisk is a
+Labs experiment; a Pro subscription grants no API access). The supported
+workflow is manual export + licence-checked registration:
+
+```bash
+python main.py ingest flow_frame.png --license cc0 --title "flow frame" --source "Flow export"
+YAF_IMAGE_PROVIDER=ingested python main.py run --topic "..."   # pipeline uses your library
+```
+
+Assets are validated (readable, sane dimensions), stored under `data/ingest/`,
+and recorded with sha256 + licence + attribution; CC-BY requires attribution.
+`image: ingested` assigns them deterministically to storyboard shots with full
+provenance, and `video: ingested` serves registered clips (trim-only, actual
+dimensions reported).
+
+## Colab as a temporary GPU worker
+
+`worker-export` packages a job stage (context + inputs + checksums) for a
+remote worker; `worker-import` verifies every checksum and marks the stage
+completed so `resume` continues locally. No inbound endpoints, no new queue -
+Colab's ephemeral, GPU-when-available nature is respected by design. See
+`docs/COLAB_WORKER.md` for the notebook recipe and the results contract.
+
 ## The feedback loop works before you publish
 
 `main.py analytics` shows the loop's state, and `auto --repeat N` runs the

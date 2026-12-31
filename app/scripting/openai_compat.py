@@ -45,6 +45,11 @@ _logger = get_logger("scripting.openai_compat")
     "openai",
     description="OpenAI-compatible endpoint (Ollama/Groq/vLLM; key optional for local)",
 )
+@register(
+    Capability.LLM,
+    "openai_compat",
+    description="Alias for the OpenAI-compatible endpoint provider (Ollama/Groq/vLLM)",
+)
 class OpenAICompatLLMProvider(LLMProvider):
     """Chat-completions client with transient-error semantics built in."""
 

@@ -309,9 +309,9 @@ class Config:
             raise ConfigError("media.fps must be positive")
         if not self.media.min_duration_seconds <= self.media.target_duration_seconds <= self.media.max_duration_seconds:
             raise ConfigError("media.target_duration_seconds must lie within min/max")
-        if self.providers.llm == "openai" and not self.llm.base_url:
+        if self.providers.llm in {"openai", "openai_compat"} and not self.llm.base_url:
             raise ConfigError(
-                "llm provider 'openai' selected but YAF_LLM_BASE_URL is empty; "
+                f"llm provider {self.providers.llm!r} selected but YAF_LLM_BASE_URL is empty; "
                 "set it to your endpoint (e.g. http://localhost:11434/v1 for Ollama)"
             )
         if self.providers.llm == "gemini" and not self.llm.api_key:
@@ -327,12 +327,25 @@ class Config:
                 "publishing is enabled but the publishing provider is 'mock'; "
                 "set YAF_PUBLISHING_PROVIDER=youtube and supply OAuth credentials"
             )
-        if self.pipeline.enable_video_generation and self.video_model.backend == "mock":
+        if self.pipeline.enable_video_generation and self.effective_video_backend == "mock":
             raise ConfigError(
                 "video generation is enabled but the video backend is 'mock'; "
-                "set YAF_VIDEO_PROVIDER / YAF_VIDEO_MODEL_CHECKPOINT"
+                "set YAF_VIDEO_PROVIDER / YAF_VIDEO_MODEL_BACKEND"
             )
         return self
+
+    @property
+    def effective_video_backend(self) -> str:
+        """Resolve the concrete video provider from the two config aliases.
+
+        ``YAF_VIDEO_PROVIDER`` (``providers.video``) wins when it selects a real
+        backend; otherwise ``video_model.backend`` is used. This lets
+        ``YAF_VIDEO_PROVIDER=hyperframes`` work even though
+        ``video_model.backend`` still defaults to ``mock`` for Phase 1 tests.
+        """
+        if self.providers.video and self.providers.video != "mock":
+            return self.providers.video
+        return self.video_model.backend or self.providers.video or "mock"
 
     @property
     def fingerprint(self) -> str:
@@ -527,9 +540,9 @@ def load_config(
 ) -> Config:
     """Build a :class:`Config` from defaults, yaml files and environment."""
     root = (project_root or PROJECT_ROOT).resolve()
-    environ = dict(os.environ if env is None else env)
     if dotenv:
         load_dotenv_file(root / ".env")
+    environ = dict(os.environ if env is None else env)
 
     config_dir = config_dir or (root / "config")
     yaml_data = _read_yaml(config_dir / "settings.yaml") or {}

@@ -12,6 +12,7 @@ matrix:
   llm:
     mock: offline deterministic task-routed LLM (Phase 1 default)
     openai: GPT models via OpenAI-compatible API (key required)
+    openai_compat: alias for the OpenAI-compatible endpoint provider (key optional for local)
     anthropic: Claude models (key required)
     gemini: Google Gemini (free tier available)
     groq: fast open models, free tier (key required)
@@ -32,6 +33,7 @@ matrix:
     stability: hosted API (key required)
   video:
     mock: ffmpeg Ken Burns from stills (Phase 1 default)
+    hyperframes: local HTML/GSAP code rendering via HyperFrames (CPU, no weights, $0)
     ltx: LTX-Video - fast, 9:16 native, 16GB+ VRAM
     hunyuan: HunyuanVideo - cinematic, 40GB+ VRAM
     wan: Wan2.1 - strong prompt adherence, 24GB+ VRAM

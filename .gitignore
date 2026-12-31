@@ -55,6 +55,19 @@ jobs/*.json
 *.sqlite3
 *.db
 
+# --- Node / installed skills / model weights / render outputs -----------------
+node_modules/
+.agents/
+*.onnx
+data/assets/voices/kokoro/*.onnx
+data/assets/voices/kokoro/*.bin
+*.mp4
+*.wav
+keyframe*.png
+*.keyframe.png
+keyframes/
+renders/
+
 # --- Logs --------------------------------------------------------------------
 logs/
 *.log

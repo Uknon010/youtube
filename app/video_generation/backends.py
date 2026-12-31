@@ -22,9 +22,11 @@ error instead of pretending to work. Phase 2 implements ``load_pipeline`` +
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from app.core.enums import Capability, ComputeProvider
 from app.core.errors import NotImplementedYetError, ProviderDisabledError
+from app.core.ffmpeg import ffmpeg_path, ffprobe_path
 from app.core.ids import stable_hash
 from app.core.logging import get_logger
 from app.core.providers.base import (
@@ -34,6 +36,14 @@ from app.core.providers.base import (
     VideoProvider,
 )
 from app.core.providers.registry import register
+from app.core.types import Shot, Storyboard
+from app.video_generation.hyperframes import (
+    build_manifest,
+    build_project,
+    find_hyperframes_binary,
+    render_project,
+)
+from app.video_generation.hyperframes import render_storyboard as render_hyperframes_storyboard
 
 _logger = get_logger("video_generation.backends")
 
@@ -53,6 +63,7 @@ class DiffusionVideoProvider(VideoProvider):
     reference: str = ""
     #: Rough VRAM requirement, surfaced by ``main.py doctor``.
     min_vram_gb: int = 0
+    requires_gpu = True
 
     def __init__(self, spec: VideoModelSpec | None = None) -> None:
         self.spec = spec or default_specs().get(self.backend_id) or VideoModelSpec(
@@ -251,6 +262,153 @@ class HostedApiVideoProvider(VideoProvider):
         )
 
 
+@register(
+    Capability.VIDEO,
+    "hyperframes",
+    description="Local HTML/GSAP code rendering via HyperFrames (CPU, no weights, $0)",
+)
+class HyperFramesVideoProvider(VideoProvider):
+    """Deterministic 9:16 code rendering from storyboard timing and local assets."""
+
+    name = "hyperframes"
+    model_id = "hyperframes-code-render-v1"
+    capabilities = frozenset(
+        {"text_to_video", "still_to_clip", "image_conditioning", "full_storyboard", "code_render", "no_weights"}
+    )
+    requires_gpu = False
+
+    def __init__(self, spec: VideoModelSpec | None = None) -> None:
+        self.spec = spec or default_specs()["hyperframes"]
+
+    def _quality(self, request: VideoClipRequest | None = None) -> str:
+        if request is not None and request.extra.get("quality"):
+            return str(request.extra["quality"])
+        return str((self.spec.extra or {}).get("quality") or "looks")
+
+    @staticmethod
+    def _storyboard_from_request(request: VideoClipRequest) -> Storyboard:
+        seconds = max(0.5, round(request.num_frames / max(request.fps, 1), 3))
+        shot_id = request.output_path.stem or "shot"
+        extra = request.extra or {}
+        raw_shot = extra.get("shot")
+        if isinstance(raw_shot, Shot):
+            shot = raw_shot
+        elif isinstance(raw_shot, dict):
+            shot = Shot.model_validate(raw_shot)
+        else:
+            headline = request.prompt.strip().splitlines()[0][:72] if request.prompt.strip() else "Storyboard Shot"
+            shot = Shot(
+                shot_id=shot_id,
+                beat_label="hook",
+                start_seconds=0.0,
+                duration_seconds=seconds,
+                visual_prompt=request.prompt or headline,
+                on_screen_text=headline,
+                motion="zoom_in",
+            )
+        shot = shot.model_copy(
+            update={
+                "shot_id": shot_id,
+                "start_seconds": 0.0,
+                "duration_seconds": seconds,
+            }
+        )
+        portrait = request.height >= request.width
+        exact = (request.width * 16 == request.height * 9) or (request.width * 9 == request.height * 16)
+        width, height = (request.width, request.height) if exact else ((1080, 1920) if portrait else (1920, 1080))
+        raw_palette = extra.get("palette")
+        if isinstance(raw_palette, (list, tuple)) and raw_palette:
+            palette = tuple(str(color) for color in raw_palette)
+        else:
+            palette = ("#0F172A", "#38BDF8", "#F472B6")
+        topic = str(extra.get("topic") or request.prompt[:120] or "storyboard shot")
+        return Storyboard(
+            topic=topic,
+            shots=(shot,),
+            orientation="portrait" if height >= width else "landscape",
+            width=width,
+            height=height,
+            fps=max(1, request.fps),
+            global_style=str(extra.get("global_style") or "bold flat vector, high contrast, vertical"),
+            palette=palette,
+        )
+
+    def generate(self, request: VideoClipRequest) -> VideoClipResult:
+        storyboard = self._storyboard_from_request(request)
+        visuals: dict[str, Path] = {}
+        if request.image_conditioning is not None:
+            conditioning = Path(request.image_conditioning)
+            if not conditioning.is_file():
+                raise ProviderDisabledError(
+                    f"hyperframes image conditioning not found: {conditioning}"
+                )
+            visuals[storyboard.shots[0].shot_id] = conditioning
+        manifest = build_manifest(storyboard, visuals, fps=max(1, request.fps))
+        project_dir = request.output_path.parent / f"{request.output_path.stem}-hyperframes"
+        project = build_project(manifest, project_dir)
+        return render_project(
+            project_dir,
+            request.output_path,
+            fps=manifest.fps,
+            quality=self._quality(request),
+            project=project,
+        )
+
+    def render_storyboard(
+        self,
+        storyboard: Storyboard,
+        visuals: Any = None,
+        *,
+        output_path: Path | str,
+        narration_path: Path | str | None = None,
+        music_path: Path | str | None = None,
+        music_gain_db: float = -20.0,
+        fps: int | None = None,
+        quality: str | None = None,
+        project_dir: Path | str | None = None,
+    ) -> VideoClipResult:
+        """Render the whole storyboard in one HyperFrames composition."""
+        return render_hyperframes_storyboard(
+            storyboard,
+            visuals,
+            output_path=output_path,
+            narration_path=narration_path,
+            music_path=music_path,
+            music_gain_db=music_gain_db,
+            fps=fps,
+            quality=quality or self._quality(),
+            project_dir=project_dir,
+        )
+
+    def prepare(self, spec: VideoModelSpec) -> None:
+        self.spec = spec
+
+    def health(self) -> tuple[bool, str]:
+        binary = find_hyperframes_binary()
+        if binary is None:
+            return False, "hyperframes CLI not found (needs Node >= 22.19; set YAF_HYPERFRAMES_BINARY)"
+        if not ffmpeg_path() or not ffprobe_path():
+            return False, "hyperframes needs ffmpeg and ffprobe on PATH"
+        try:
+            from app.video_generation.hyperframes import run_hyperframes
+
+            version_output = run_hyperframes(["--version"], project_dir=Path.cwd(), binary=binary, timeout=30)
+        except Exception as exc:  # noqa: BLE001 - health probes never raise
+            return False, f"hyperframes CLI unavailable: {exc}"
+        version = next((line.strip() for line in version_output.splitlines() if "hyperframes" in line.lower()), "")
+        return True, f"{version or 'hyperframes CLI'} at {binary} (CPU, no weights)"
+
+    def describe(self) -> dict[str, object]:
+        binary = find_hyperframes_binary()
+        return {
+            "backend": self.name,
+            "model": self.spec.model_id,
+            "quality": self._quality(),
+            "binary": str(binary) if binary else None,
+            "requires_gpu": self.requires_gpu,
+        }
+
+
 def default_specs() -> dict[str, VideoModelSpec]:
     """Per-backend spec templates; the video stage fills in resolution/fps/seed."""
     return {
@@ -262,6 +420,18 @@ def default_specs() -> dict[str, VideoModelSpec]:
             fps=24,
             width=768,
             height=1344,
+        ),
+        "hyperframes": VideoModelSpec(
+            model_id="hyperframes-code-render-v1",
+            backend="hyperframes",
+            device="cpu",
+            num_frames=1800,
+            fps=30,
+            width=1080,
+            height=1920,
+            steps=0,
+            guidance_scale=0.0,
+            extra={"quality": "looks"},
         ),
         "ltx": VideoModelSpec(
             model_id="Lightricks/LTX-Video",
@@ -314,6 +484,7 @@ __all__ = [
     "DiffusionVideoProvider",
     "HostedApiVideoProvider",
     "HunyuanVideoProvider",
+    "HyperFramesVideoProvider",
     "LTXVideoProvider",
     "WanVideoProvider",
     "default_specs",

@@ -1,0 +1,98 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      overflow: hidden;
+      background: __HF_SURFACE__;
+      font-family: 'Montserrat', sans-serif;
+      --safe-x: __HF_SAFE_X__px;
+      --accent-top: __HF_ACCENT_TOP__px;
+      --content-top: __HF_CONTENT_TOP__px;
+    }
+    .scene-bg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      object-fit: cover;
+    }
+    .code-bg {
+      background:
+        radial-gradient(circle at 28% 24%, __HF_ACCENT__ 0%, transparent 34%),
+        radial-gradient(circle at 78% 68%, __HF_ACCENT_2__ 0%, transparent 38%),
+        linear-gradient(150deg, __HF_SURFACE__ 0%, #0F172A 100%);
+    }
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(15, 23, 42, 0.6) 0%,
+        rgba(15, 23, 42, 0.12) 30%,
+        rgba(15, 23, 42, 0.3) 52%,
+        rgba(15, 23, 42, 0.9) 78%,
+        rgba(15, 23, 42, 0.96) 100%
+      );
+    }
+    .accent {
+      position: absolute;
+      left: var(--safe-x);
+      top: var(--accent-top);
+      width: 120px;
+      height: 10px;
+      border-radius: 5px;
+      background: __HF_ACCENT__;
+      z-index: 4;
+    }
+    .content {
+      position: absolute;
+      left: var(--safe-x);
+      right: var(--safe-x);
+      top: var(--content-top);
+      text-align: center;
+      overflow-wrap: anywhere;
+      z-index: 2;
+    }
+    .eyebrow {
+      display: inline-block;
+      padding: 12px 26px;
+      border-radius: 999px;
+      border: 2px solid __HF_ACCENT__;
+      background: rgba(15, 23, 42, 0.84);
+      color: __HF_ACCENT__;
+      font-size: __HF_EYEBROW_SIZE__px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .headline {
+      margin-top: 28px;
+      color: #FFFFFF;
+      font-size: __HF_HEADLINE_SIZE__px;
+      line-height: 1.04;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      text-shadow: 0 6px 30px rgba(0, 0, 0, 0.72);
+    }
+  </style>
+  <div id="root" data-composition-id="__HF_COMPOSITION_ID__" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__">
+    __HF_MEDIA__
+    <div class="scrim"></div>
+    <div class="accent" id="__HF_COMPOSITION_ID__-accent"></div>
+    <div class="content" id="__HF_COMPOSITION_ID__-content">
+      <div class="eyebrow" id="__HF_COMPOSITION_ID__-eyebrow">__HF_EYEBROW__</div>
+      <h1 class="headline" id="__HF_COMPOSITION_ID__-headline">__HF_HEADLINE__</h1>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+__HF_ANIMATION__
+    window.__timelines["__HF_COMPOSITION_ID__"] = tl;
+  </script>
+</template>

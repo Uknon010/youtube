@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=__HF_WIDTH__, height=__HF_HEIGHT__" />
+    <script src="__HF_GSAP_SRC__"></script>
+    <style>
+      :root {
+        --ground: __HF_SURFACE__;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: __HF_WIDTH__px;
+        height: __HF_HEIGHT__px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        position: relative;
+        width: __HF_WIDTH__px;
+        height: __HF_HEIGHT__px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #main-backdrop {
+        position: absolute;
+        inset: 0;
+        background: var(--ground);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root" __HF_ROOT_ATTRS__>
+      <div id="main-backdrop"></div>
+__HF_HOSTS__
+__HF_AUDIO__
+    </div>
+    <script>
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

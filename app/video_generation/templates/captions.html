@@ -1,0 +1,43 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      --safe-x: __HF_SAFE_X__px;
+      --caption-bottom: __HF_CAPTION_BOTTOM__px;
+      --caption-width: __HF_CAPTION_WIDTH__px;
+    }
+    .caption-wrap {
+      position: absolute;
+      left: var(--safe-x);
+      right: var(--safe-x);
+      bottom: var(--caption-bottom);
+      display: flex;
+      justify-content: center;
+      z-index: 3;
+    }
+    .caption {
+      max-width: var(--caption-width);
+      padding: 16px 28px;
+      border-radius: 20px;
+      background: rgba(15, 23, 42, 0.86);
+      color: #FFFFFF;
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 700;
+      line-height: 1.15;
+      text-align: center;
+      overflow-wrap: anywhere;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+  <div id="root" data-composition-id="captions" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__">
+__HF_GROUPS__
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+__HF_ANIMATION__
+    window.__timelines["captions"] = tl;
+  </script>
+</template>

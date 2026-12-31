@@ -14,17 +14,20 @@ from pathlib import Path
 
 from app.core.config import Config
 from app.core.enums import Capability
-from app.core.errors import ProviderDisabledError
+from app.core.errors import ProviderDisabledError, ProviderError
+from app.core.ffmpeg import run_ffmpeg
 from app.core.logging import get_logger
 from app.core.providers.base import (
     VideoClipRequest,
+    VideoClipResult,
     VideoModelSpec,
     VideoProvider,
 )
 from app.core.providers.registry import get_typed
-from app.core.types import Storyboard, VideoClip, VisualAsset
+from app.core.types import Shot, Storyboard, VideoClip, VisualAsset
 from app.video_generation.backends import default_specs
 from app.video_generation.compute import build_compute_backend, seed_for_shot
+from app.video_generation.hyperframes import probe_video
 
 _logger = get_logger("video_generation.service")
 
@@ -40,8 +43,26 @@ class VideoGenerationService:
             self.provider.spec = self.spec
 
     def _spec_from_config(self) -> VideoModelSpec:
-        backend = self.config.video_model.backend
+        backend = self.config.effective_video_backend
         template = default_specs().get(backend, VideoModelSpec(model_id=backend, backend=backend))
+        extra = dict(template.extra)
+        extra.update(self.config.video_model.extra)
+        if backend == "hyperframes":
+            fps = max(1, self.config.media.fps)
+            return VideoModelSpec(
+                model_id=self.config.video_model.checkpoint or template.model_id,
+                backend=backend,
+                device="cpu",
+                dtype=self.config.video_model.dtype,
+                num_frames=max(fps, int(self.config.media.max_duration_seconds * fps)),
+                fps=fps,
+                width=self.config.media.width,
+                height=self.config.media.height,
+                steps=0,
+                guidance_scale=0.0,
+                seed=self.config.video_model.seed,
+                extra=extra,
+            )
         device = "cpu" if backend == "mock" else self.config.video_model.device
         return VideoModelSpec(
             model_id=self.config.video_model.resolved_checkpoint() or template.model_id,
@@ -57,7 +78,7 @@ class VideoGenerationService:
             seed=self.config.video_model.seed,
             checkpoint=self.config.video_model.checkpoint,
             allow_weight_download=self.config.video_model.download_weights,
-            extra=dict(self.config.video_model.extra),
+            extra=extra,
         )
 
     def render_clips(
@@ -73,12 +94,17 @@ class VideoGenerationService:
         the generated motion is anchored to the storyboard frame.
         """
         targets = [shot for shot in storyboard.shots if shot.use_generated_video]
+        if not targets and self.provider.supports("full_storyboard"):
+            targets = list(storyboard.shots)
         if not targets:
             _logger.info("no shots request generated video", extra={"job_id": job_id})
             return ()
 
         if self.config.video_model.max_shots > 0:
             targets = targets[: self.config.video_model.max_shots]
+
+        if self.provider.supports("full_storyboard"):
+            return self._render_full_storyboard_clips(storyboard, targets, visuals, job_id=job_id)
 
         by_shot = {asset.shot_id: asset for asset in visuals}
         target_dir = self.config.paths.sub("clips", job_id, "")
@@ -95,6 +121,7 @@ class VideoGenerationService:
             output = target_dir / f"{shot.shot_id}.mp4"
             request = VideoClipRequest(
                 prompt=shot.visual_prompt,
+                output_path=output,
                 negative_prompt=shot.negative_prompt,
                 width=self.spec.width,
                 height=self.spec.height,
@@ -105,6 +132,12 @@ class VideoGenerationService:
                 guidance_scale=self.spec.guidance_scale,
                 image_conditioning=conditioning,
                 spec=self.spec,
+                extra={
+                    "shot": shot.to_dict(),
+                    "topic": storyboard.topic,
+                    "palette": list(storyboard.palette),
+                    "global_style": storyboard.global_style,
+                },
             )
             result = self.provider.generate(request)
             clips.append(
@@ -137,19 +170,121 @@ class VideoGenerationService:
         _logger.info("clips generated", extra={"job_id": job_id, "clips": len(clips)})
         return tuple(clips)
 
+    def _render_full_storyboard_clips(
+        self,
+        storyboard: Storyboard,
+        targets: list[Shot],
+        visuals: tuple[VisualAsset, ...],
+        *,
+        job_id: str,
+    ) -> tuple[VideoClip, ...]:
+        """Render selected shots in one full-timeline pass, then split into clips.
+
+        Code-rendering backends own the exact storyboard timing, overlays and
+        kinetic captions in a single HyperFrames composition. The resulting MP4
+        is split per shot so the existing editing stage keeps full control of
+        narration, music, loudness and final encoding.
+        """
+        renderer = getattr(self.provider, "render_storyboard", None)
+        if renderer is None:
+            raise ProviderError(self.provider.name, "provider does not implement render_storyboard")
+        cursor = 0.0
+        relative_shots = []
+        for shot in targets:
+            relative_shots.append(shot.model_copy(update={"start_seconds": round(cursor, 3)}))
+            cursor += shot.duration_seconds
+        relative = storyboard.model_copy(update={"shots": tuple(relative_shots)})
+
+        target_dir = self.config.paths.sub("clips", job_id, "")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        full_output = target_dir / f"{job_id}-hyperframes.mp4"
+        project_dir = target_dir / f"{job_id}-hyperframes"
+        rendered: VideoClipResult = renderer(
+            relative,
+            visuals,
+            output_path=full_output,
+            fps=self.spec.fps,
+            project_dir=project_dir,
+        )
+
+        clips: list[VideoClip] = []
+        for shot, rel_shot in zip(targets, relative_shots, strict=True):
+            output = target_dir / f"{shot.shot_id}.mp4"
+            run_ffmpeg(
+                [
+                    "-ss", f"{rel_shot.start_seconds:.3f}",
+                    "-i", str(rendered.video_path),
+                    "-t", f"{shot.duration_seconds:.3f}",
+                    "-an",
+                    "-c:v", "libx264",
+                    "-preset", "veryfast",
+                    "-crf", "20",
+                    "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart",
+                    str(output),
+                ],
+                timeout=900,
+            )
+            info = probe_video(output)
+            clips.append(
+                VideoClip(
+                    shot_id=shot.shot_id,
+                    path=str(output),
+                    duration_seconds=info.duration_seconds,
+                    fps=info.fps,
+                    width=info.width,
+                    height=info.height,
+                    provider=rendered.provider,
+                    model=rendered.model_id,
+                    prompt=shot.visual_prompt,
+                    seed=rendered.seed,
+                )
+            )
+        index = target_dir / "index.json"
+        index.write_text(json.dumps([clip.to_dict() for clip in clips], indent=2), encoding="utf-8")
+        _logger.info("clips generated", extra={"job_id": job_id, "clips": len(clips), "provider": rendered.provider})
+        return tuple(clips)
+
+    def render_storyboard(
+        self,
+        storyboard: Storyboard,
+        visuals: tuple[VisualAsset, ...] = (),
+        *,
+        job_id: str,
+        output_path: Path | None = None,
+        include_audio: bool = True,
+    ) -> VideoClipResult:
+        """Render the whole storyboard to one finished MP4 with captions and audio."""
+        renderer = getattr(self.provider, "render_storyboard", None)
+        if renderer is None:
+            raise ProviderError(self.provider.name, "provider does not implement render_storyboard")
+        target = output_path or self.config.paths.job_dir(job_id) / f"{job_id}-hyperframes.mp4"
+        narration = self.config.paths.sub("audio", job_id, "narration.wav") if include_audio else None
+        music = self.config.paths.sub("audio", job_id, "music_bed.wav") if include_audio else None
+        return renderer(
+            storyboard,
+            visuals,
+            output_path=target,
+            narration_path=narration if narration and narration.is_file() else None,
+            music_path=music if music and music.is_file() else None,
+            music_gain_db=self.config.media.music_gain_db,
+            fps=self.spec.fps,
+            project_dir=target.parent / f"{target.stem}-hyperframes",
+        )
+
     def ensure_ready(self) -> None:
         """Fail fast when the backend cannot run in this environment.
 
-        Phase 1's mock backend is CPU-only and always ready; the diffusion
-        backends check GPU + checkpoint presence here so a job never dies
-        half-way through a render.
+        Phase 1's mock backend and code-rendering backends are CPU-only and
+        always ready; diffusion backends check GPU + checkpoint presence here
+        so a job never dies half-way through a render.
         """
         healthy, message = self.provider.health()
         if not healthy:
             raise ProviderDisabledError(
                 f"video backend '{self.provider.name}' is not usable: {message}"
             )
-        if self.config.video_model.backend != "mock":
+        if getattr(self.provider, "requires_gpu", False):
             compute = build_compute_backend(self.config.compute)
             compute.require_gpu()
             self.provider.prepare(self.spec)
@@ -157,7 +292,7 @@ class VideoGenerationService:
 
 def build_video_generation_service(config: Config) -> VideoGenerationService:
     """Resolve the configured backend; spec wiring happens in the service."""
-    backend = config.video_model.backend or config.providers.video
+    backend = config.effective_video_backend
     provider = get_typed(Capability.VIDEO, backend, VideoProvider)
     return VideoGenerationService(provider=provider, config=config)
 

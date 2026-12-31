@@ -336,6 +336,8 @@ class VideoProvider(ABC):
 
     #: Extra multi-frame features a backend offers (image conditioning, etc.).
     capabilities: frozenset[str] = frozenset()
+    #: Whether the backend needs GPU compute (diffusion models do; code renderers do not).
+    requires_gpu: bool = False
 
     @abstractmethod
     def generate(self, request: VideoClipRequest) -> VideoClipResult:

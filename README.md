@@ -196,6 +196,7 @@ with `@register(Capability.VIDEO, "ltx")` and are resolved by config:
 
 ```python
 # swap the video backend - one line, no pipeline changes
+YAF_VIDEO_PROVIDER=hyperframes    # local HTML/GSAP code rendering (CPU, $0, needs Node >= 22.19)
 YAF_VIDEO_PROVIDER=ltx            # or hunyuan | wan | api | mock
 YAF_VIDEO_MODEL_CHECKPOINT=Lightricks/LTX-Video
 
@@ -203,7 +204,10 @@ YAF_VIDEO_MODEL_CHECKPOINT=Lightricks/LTX-Video
 YAF_COMPUTE_PROVIDER=lightning    # or kaggle | colab | runpod | local
 ```
 
-`python main.py providers` prints the full registered matrix.
+`hyperframes` compiles the storyboard (shot timings, visual assets, overlays and
+kinetic captions) into a self-contained 1080x1920 HyperFrames project and renders
+it locally with H.264/AAC output - no GPU, weights, or paid API. `python main.py providers`
+prints the full registered matrix.
 
 ## Configuration
 

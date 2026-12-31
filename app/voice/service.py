@@ -4,6 +4,10 @@ Why per-beat: rendering each script beat to its own clip means the picture cuts
 can be timed from *measured* audio durations instead of estimates, so a shot never
 drifts away from the line it belongs to. The concatenation is done with ffmpeg's
 concat demuxer, which is lossless for same-format WAV input.
+
+Kokoro's ``create_timed()`` word spans are offset beat-by-beat into
+``Narration.word_timestamps``, which drives both SRT/VTT captions and the
+HyperFrames kinetic caption timeline.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from app.core.logging import get_logger
 from app.core.providers.base import SpeechRequest, TTSProvider, VoiceSpec
 from app.core.providers.registry import get_typed
 from app.core.types import Narration, Script
+from app.voice.kokoro_tts import KokoroTTSProvider, word_timestamps_from_timings
 from app.voice.mock_tts import MockTTSProvider
 
 _logger = get_logger("voice.service")
@@ -147,4 +152,10 @@ def default_mock_tts() -> MockTTSProvider:
     return MockTTSProvider()
 
 
-__all__ = ["VoiceService", "build_voice_service", "DEFAULT_VOICE"]
+__all__ = [
+    "DEFAULT_VOICE",
+    "KokoroTTSProvider",
+    "VoiceService",
+    "build_voice_service",
+    "word_timestamps_from_timings",
+]

@@ -1,8 +1,10 @@
 """Caption stage: SRT/WebVTT generation with beat-aligned timing.
 
-Phase 1 derives cues from the narration's *measured* word timestamps (the mock
-TTS provides them; Whisper will in Phase 2), so captions are in sync by
-construction rather than by guesswork.
+Cues derive from the narration's *measured* word timestamps (Kokoro's
+``create_timed()`` phoneme spans or the mock TTS's estimates), so captions are
+in sync by construction rather than by guesswork. Kokoro also writes a
+``<wav>.timestamps.json`` sidecar; it is used as a fallback when only the audio
+path is available (e.g. after a resumed job).
 
 Chunking rules are the ones that matter for retention:
 
@@ -14,6 +16,8 @@ Chunking rules are the ones that matter for retention:
 
 from __future__ import annotations
 
+import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.logging import get_logger
@@ -62,20 +66,39 @@ class CaptionGenerator:
 
     # ------------------------------------------------------------------ #
     def _cues(self, script: Script, narration: Narration) -> list[CaptionCue]:
-        cues = _from_beats_with_words(script, narration)
+        timings = list(narration.word_timestamps) or list(_sidecar_word_timestamps(narration.audio_path))
+        cues = _from_beats_with_words(script, timings)
         if cues:
             return cues
         return _from_beats(script, narration)
 
 
-def _from_beats_with_words(script: Script, narration: Narration) -> list[CaptionCue]:
+def _sidecar_word_timestamps(audio_path: str) -> tuple[tuple[float, float], ...]:
+    """Read Kokoro's exported ``<wav>.timestamps.json`` sidecar if present."""
+    wav = Path(audio_path)
+    sidecar = wav.with_name(f"{wav.stem}.timestamps.json")
+    if not sidecar.is_file():
+        return ()
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        entries = payload.get("word_timestamps") or []
+        return tuple(
+            (float(item[0]), float(item[1]))
+            for item in entries
+            if isinstance(item, (list, tuple)) and len(item) >= 2
+        )
+    except (OSError, ValueError, TypeError):
+        return ()
+
+
+def _from_beats_with_words(script: Script, timings: Sequence[tuple[float, float]]) -> list[CaptionCue]:
     """One pass over the script; per beat, zip that beat's words with its timings.
 
     The voice stage emits word timestamps in narration order, beat by beat, so
     consuming ``len(beat words)`` timings per beat keeps words aligned with audio
     even when a provider's word count drifts (mismatch -> beat-level fallback).
     """
-    timings = list(narration.word_timestamps)
+    timings = list(timings)
     total_words = sum(len(beat.narration.split()) for beat in script.beats)
     if not timings or len(timings) != total_words:
         return []

@@ -26,7 +26,8 @@ from app.core.ffmpeg import probe_json
 from app.core.logging import get_logger
 from app.core.paths import PROJECT_ROOT
 from app.core.providers.base import VideoClipResult
-from app.core.types import Shot, Storyboard
+from app.core.types import CaptionSet, Shot, Storyboard
+from app.quality.safe_zone import SafeZoneBox, caption_box, portrait_layout
 
 _logger = get_logger("video_generation.hyperframes")
 
@@ -310,13 +311,7 @@ def _beat_title(label: str) -> str:
 
 def _layout(width: int, height: int) -> dict[str, int]:
     if height >= width:
-        return {
-            "safe_x": max(120, int(width * 0.14)),
-            "accent_top": max(220, int(height * 0.15)),
-            "content_top": int(height * 0.34),
-            "caption_bottom": max(672, int(height * 0.35)),
-            "caption_width": min(780, width - 240),
-        }
+        return portrait_layout(width, height)
     return {
         "safe_x": max(120, int(width * 0.1)),
         "accent_top": max(100, int(height * 0.11)),
@@ -343,11 +338,13 @@ def _font_sizes(text: str, width: int, height: int) -> tuple[int, int, int]:
     else:
         headline_size = headline_base
     if length > 110:
-        caption_size = 30
+        caption_size = 32
     elif length > 72:
         caption_size = 38
     elif length > 42:
-        caption_size = 46
+        caption_size = 44
+    elif length > 30:
+        caption_size = 48
     else:
         caption_size = caption_base
     return headline_size, caption_size, eyebrow_base
@@ -400,6 +397,7 @@ def build_manifest(
     music_path: Path | str | None = None,
     music_gain_db: float = -20.0,
     fps: int | None = None,
+    caption_set: CaptionSet | None = None,
 ) -> HyperFramesManifest:
     """Build the deterministic scene/caption/audio manifest from a storyboard."""
     if not storyboard.shots:
@@ -440,7 +438,7 @@ def build_manifest(
                 eyebrow_size=eyebrow_size,
             )
         )
-        if caption_text:
+        if caption_text and caption_set is None:
             start = round(shot.start_seconds + min(0.12, shot.duration_seconds * 0.1), 3)
             end = round(shot.start_seconds + shot.duration_seconds, 3)
             next_start = (
@@ -460,6 +458,19 @@ def build_manifest(
                         font_size=caption_font,
                     )
                 )
+
+    if caption_set is not None and caption_set.cues:
+        captions = [
+            CaptionSpec(
+                element_id=f"cap-{cue.index:03d}",
+                start_seconds=round(cue.start_seconds, 3),
+                duration_seconds=round(cue.duration, 3),
+                text=cue.text,
+                font_size=_font_sizes(cue.text, storyboard.width, storyboard.height)[1],
+            )
+            for cue in caption_set.cues
+            if cue.duration > 0
+        ]
 
     for element_id, raw_path, track_index, volume in (
         ("narration", narration_path, 10, 1.0),
@@ -686,6 +697,34 @@ def build_project(manifest: HyperFramesManifest, project_dir: Path) -> HyperFram
     )
 
 
+def manifest_overlay_boxes(manifest: HyperFramesManifest) -> list[SafeZoneBox]:
+    """Compute caption/headline bounding boxes for the Shorts safe-zone check."""
+    layout = _layout(manifest.width, manifest.height)
+    boxes: list[SafeZoneBox] = []
+    for caption in manifest.captions:
+        boxes.append(
+            caption_box(
+                caption.element_id,
+                caption.text,
+                font_size=caption.font_size,
+                width=manifest.width,
+                height=manifest.height,
+                bottom_from_edge=layout["caption_bottom"],
+            )
+        )
+    if manifest.height >= manifest.width:
+        boxes.append(
+            SafeZoneBox(
+                element_id="scene-content",
+                x=float(layout["safe_x"]),
+                y=float(layout["content_top"]),
+                width=float(manifest.width - 2 * layout["safe_x"]),
+                height=float(max(120, int(manifest.height * 0.16))),
+            )
+        )
+    return boxes
+
+
 def _rational_to_float(value: str) -> float:
     try:
         if "/" in value:
@@ -802,6 +841,7 @@ def render_storyboard(
     project_dir: Path | str | None = None,
     binary: Path | None = None,
     timeout: int = 1800,
+    caption_set: CaptionSet | None = None,
 ) -> VideoClipResult:
     """Build and render a full storyboard composition in one local HyperFrames pass."""
     manifest = build_manifest(
@@ -811,6 +851,7 @@ def render_storyboard(
         music_path=music_path,
         music_gain_db=music_gain_db,
         fps=fps,
+        caption_set=caption_set,
     )
     output = Path(output_path).resolve()
     directory = Path(project_dir) if project_dir else output.parent / f"{output.stem}-hyperframes"
@@ -838,6 +879,7 @@ __all__ = [
     "find_gsap_bundle",
     "find_hyperframes_binary",
     "hyperframes_env",
+    "manifest_overlay_boxes",
     "probe_video",
     "render_project",
     "render_storyboard",

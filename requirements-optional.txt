@@ -33,7 +33,9 @@
 # groq                            # YAF_LLM_PROVIDER=groq (free tier, fast)
 
 # --- TTS ---------------------------------------------------------------------
-# piper-tts>=1.2                 # YAF_TTS_PROVIDER=piper (local, offline, free)
+kokoro-onnx>=0.7.0              # YAF_TTS_PROVIDER=kokoro (local CPU, word-timed)
+soundfile>=0.12                 # WAV I/O for kokoro
+# piper-tts>=1.2                 # YAF_TTS_PROVIDER=piper (offline fallback)
 # elevenlabs>=1.0                 # YAF_TTS_PROVIDER=elevenlabs (free tier)
 # gTTS                           # YAF_TTS_PROVIDER=gtts (needs network, free)
 

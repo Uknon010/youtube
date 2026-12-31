@@ -24,7 +24,7 @@ from app.core.providers.base import (
     VideoProvider,
 )
 from app.core.providers.registry import get_typed
-from app.core.types import Shot, Storyboard, VideoClip, VisualAsset
+from app.core.types import CaptionSet, Shot, Storyboard, VideoClip, VisualAsset
 from app.video_generation.backends import default_specs
 from app.video_generation.compute import build_compute_backend, seed_for_shot
 from app.video_generation.hyperframes import probe_video
@@ -87,15 +87,17 @@ class VideoGenerationService:
         visuals: tuple[VisualAsset, ...],
         *,
         job_id: str,
+        captions: CaptionSet | None = None,
     ) -> tuple[VideoClip, ...]:
         """Generate a clip for every shot that requests one.
 
         Still images are passed as conditioning when the backend supports it, so
         the generated motion is anchored to the storyboard frame.
         """
-        targets = [shot for shot in storyboard.shots if shot.use_generated_video]
-        if not targets and self.provider.supports("full_storyboard"):
+        if self.provider.supports("full_storyboard"):
             targets = list(storyboard.shots)
+        else:
+            targets = [shot for shot in storyboard.shots if shot.use_generated_video]
         if not targets:
             _logger.info("no shots request generated video", extra={"job_id": job_id})
             return ()
@@ -104,7 +106,9 @@ class VideoGenerationService:
             targets = targets[: self.config.video_model.max_shots]
 
         if self.provider.supports("full_storyboard"):
-            return self._render_full_storyboard_clips(storyboard, targets, visuals, job_id=job_id)
+            return self._render_full_storyboard_clips(
+                storyboard, targets, visuals, job_id=job_id, captions=captions
+            )
 
         by_shot = {asset.shot_id: asset for asset in visuals}
         target_dir = self.config.paths.sub("clips", job_id, "")
@@ -177,6 +181,7 @@ class VideoGenerationService:
         visuals: tuple[VisualAsset, ...],
         *,
         job_id: str,
+        captions: CaptionSet | None = None,
     ) -> tuple[VideoClip, ...]:
         """Render selected shots in one full-timeline pass, then split into clips.
 
@@ -199,13 +204,14 @@ class VideoGenerationService:
         target_dir.mkdir(parents=True, exist_ok=True)
         full_output = target_dir / f"{job_id}-hyperframes.mp4"
         project_dir = target_dir / f"{job_id}-hyperframes"
-        rendered: VideoClipResult = renderer(
-            relative,
-            visuals,
-            output_path=full_output,
-            fps=self.spec.fps,
-            project_dir=project_dir,
-        )
+        renderer_kwargs: dict[str, object] = {
+            "output_path": full_output,
+            "fps": self.spec.fps,
+            "project_dir": project_dir,
+        }
+        if captions is not None:
+            renderer_kwargs["caption_set"] = captions
+        rendered: VideoClipResult = renderer(relative, visuals, **renderer_kwargs)
 
         clips: list[VideoClip] = []
         for shot, rel_shot in zip(targets, relative_shots, strict=True):
@@ -253,6 +259,7 @@ class VideoGenerationService:
         job_id: str,
         output_path: Path | None = None,
         include_audio: bool = True,
+        captions: CaptionSet | None = None,
     ) -> VideoClipResult:
         """Render the whole storyboard to one finished MP4 with captions and audio."""
         renderer = getattr(self.provider, "render_storyboard", None)
@@ -261,16 +268,17 @@ class VideoGenerationService:
         target = output_path or self.config.paths.job_dir(job_id) / f"{job_id}-hyperframes.mp4"
         narration = self.config.paths.sub("audio", job_id, "narration.wav") if include_audio else None
         music = self.config.paths.sub("audio", job_id, "music_bed.wav") if include_audio else None
-        return renderer(
-            storyboard,
-            visuals,
-            output_path=target,
-            narration_path=narration if narration and narration.is_file() else None,
-            music_path=music if music and music.is_file() else None,
-            music_gain_db=self.config.media.music_gain_db,
-            fps=self.spec.fps,
-            project_dir=target.parent / f"{target.stem}-hyperframes",
-        )
+        kwargs: dict[str, object] = {
+            "output_path": target,
+            "narration_path": narration if narration and narration.is_file() else None,
+            "music_path": music if music and music.is_file() else None,
+            "music_gain_db": self.config.media.music_gain_db,
+            "fps": self.spec.fps,
+            "project_dir": target.parent / f"{target.stem}-hyperframes",
+        }
+        if captions is not None:
+            kwargs["caption_set"] = captions
+        return renderer(storyboard, visuals, **kwargs)
 
     def ensure_ready(self) -> None:
         """Fail fast when the backend cannot run in this environment.

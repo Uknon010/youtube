@@ -23,6 +23,7 @@ matrix:
     wikipedia+mock: live with offline fallback
   tts:
     mock: synthesized pseudo-speech, correct duration (Phase 1 default)
+    kokoro: Kokoro-82M local neural TTS, CPU, word-timed (free ~180MB weights)
     piper: local neural TTS, CPU, free weights (tens of MB)
     elevenlabs: hosted neural TTS, free tier
   image:

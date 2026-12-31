@@ -68,6 +68,10 @@ keyframe*.png
 keyframes/
 renders/
 
+# --- Scratch / commit helper files -------------------------------------------
+COMMIT_EDITMSG.txt
+phase_f.txt
+
 # --- Logs --------------------------------------------------------------------
 logs/
 *.log

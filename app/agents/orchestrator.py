@@ -316,8 +316,23 @@ class Pipeline:
             raise StageFailedError("video_generation", "storyboard missing")
         service = build_video_generation_service(self.config)
         service.ensure_ready()
-        clips = service.render_clips(ctx.storyboard, ctx.visuals, job_id=ctx.job_id)
+        captions = self._timed_captions_for(ctx)
+        clips = service.render_clips(ctx.storyboard, ctx.visuals, job_id=ctx.job_id, captions=captions)
         return {"clips": clips}
+
+    def _timed_captions_for(self, ctx: PipelineContext):
+        """Build speech-timed captions early so HyperFrames kinetic text matches audio."""
+        if ctx.captions is not None or ctx.script is None or ctx.narration is None:
+            return ctx.captions
+        from app.captions import CaptionGenerator
+
+        job_dir = self.config.paths.job_dir(ctx.job_id)
+        return CaptionGenerator().generate(
+            ctx.script,
+            ctx.narration,
+            srt_path=job_dir / "captions.srt",
+            vtt_path=job_dir / "captions.vtt",
+        )
 
     def _stage_captions(self, ctx: PipelineContext) -> dict[str, object]:
         from app.captions import CaptionGenerator
@@ -471,19 +486,82 @@ class Pipeline:
             metadata=ctx.metadata,
             editor_provider=self.config.providers.editor,
             audio_silence_ratio=silence_ratio,
+            deep_probe=self.config.providers.editor == "ffmpeg" or self.config.quality.fail_on_blocker,
+            overlay_boxes=self._hyperframes_overlay_boxes(ctx),
         )
         self._persist_artifact("published", ctx, "quality_report.json", report.to_dict())
         self._record_outcome(ctx, report, video)
         outputs: dict[str, object] = {"quality": report, "final_video": video}
         if self.config.quality.fail_on_blocker and not report.passed:
-            failed = ", ".join(check.name for check in report.blockers) or "score below threshold"
+            failed = "; ".join(report.failure_reasons) or "score below threshold"
             raise StageFailedError("quality", f"quality gate failed: {failed}")
         return outputs
+
+    def _hyperframes_overlay_boxes(self, ctx: PipelineContext):
+        """Read actual caption/overlay coordinates from the HyperFrames manifest."""
+        from app.quality.safe_zone import SafeZoneBox, caption_box, portrait_layout
+
+        clips_dir = self.config.paths.sub("clips", ctx.job_id, "")
+        manifests = sorted(clips_dir.glob("*-hyperframes/manifest.json")) if clips_dir.is_dir() else []
+        layout = portrait_layout(self.config.media.width, self.config.media.height)
+        if manifests:
+            try:
+                import json
+
+                payload = json.loads(manifests[-1].read_text(encoding="utf-8"))
+                return [
+                    caption_box(
+                        str(item.get("element_id", f"caption-{index:03d}")),
+                        str(item.get("text", "")),
+                        font_size=int(item.get("font_size", 56)),
+                        width=self.config.media.width,
+                        height=self.config.media.height,
+                        bottom_from_edge=layout["caption_bottom"],
+                    )
+                    for index, item in enumerate(payload.get("captions", []), start=1)
+                ] + [
+                    SafeZoneBox(
+                        element_id="scene-content",
+                        x=float(layout["safe_x"]),
+                        y=float(layout["content_top"]),
+                        width=float(self.config.media.width - 2 * layout["safe_x"]),
+                        height=float(max(120, int(self.config.media.height * 0.16))),
+                    )
+                ]
+            except Exception as exc:  # noqa: BLE001 - fall back to caption-derived boxes
+                _logger.warning("could not read HyperFrames manifest", extra={"error": str(exc)})
+        if ctx.captions is None or self.config.media.orientation != "portrait":
+            return []
+        boxes: list[SafeZoneBox] = []
+        for cue in ctx.captions.cues:
+            boxes.append(
+                caption_box(
+                    f"caption-{cue.index:03d}",
+                    cue.text,
+                    font_size=56,
+                    width=self.config.media.width,
+                    height=self.config.media.height,
+                    bottom_from_edge=layout["caption_bottom"],
+                )
+            )
+        boxes.append(
+            SafeZoneBox(
+                element_id="scene-content",
+                x=float(layout["safe_x"]),
+                y=float(layout["content_top"]),
+                width=float(self.config.media.width - 2 * layout["safe_x"]),
+                height=float(max(120, int(self.config.media.height * 0.16))),
+            )
+        )
+        return boxes
 
     def _stage_publishing(self, ctx: PipelineContext) -> dict[str, object]:
         from app.publishing import build_publishing_provider, receipt_from
         from app.core.providers.base import PublishRequest
 
+        if self.config.quality.fail_on_blocker and (ctx.quality is None or not ctx.quality.passed):
+            reasons = "; ".join(ctx.quality.failure_reasons) if ctx.quality else "quality report missing"
+            raise StageFailedError("publishing", f"publishing blocked by quality gate: {reasons}")
         if ctx.final_video is None or ctx.metadata is None:
             raise StageFailedError("publishing", "video/metadata missing")
         provider = build_publishing_provider(self.config)

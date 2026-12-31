@@ -2,15 +2,19 @@
 
 Every check is declarative: a name, a severity, a pass condition, and a
 suggestion. The runner aggregates them into a :class:`QualityReport` with a
-0..1 score, and the orchestrator turns blockers into a FAILED (but resumable)
-job.
+0..1 score and structured ``failure_reasons``; the orchestrator turns blockers
+into a FAILED (but resumable) job and blocks publishing when
+``YAF_PIPELINE_FAIL_ON_QUALITY=true``.
 
 Design choice: checks measure the *artifact*, not the pipeline. A media file that
-exists but is unusable must fail here - not silently upload.
+exists but is unusable must fail here - not silently upload. The deep artifact
+probes (ffprobe/blackdetect/freezedetect/ebur128) are enabled automatically when
+``fail_on_blocker`` is true and can be requested explicitly with ``deep_probe``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.config import Config
@@ -22,16 +26,23 @@ from app.core.types import (
     MusicBed,
     Narration,
     QualityReport,
+    ResearchBundle,
     Script,
     Storyboard,
     Thumbnail,
     VideoMetadata,
 )
+from app.quality.safe_zone import SafeZoneBox, caption_box, validate_shorts_safe_zone
 
 _logger = get_logger("quality.runner")
 
 _TITLE_MAX = 100
 _DESC_MAX = 5000
+_MAX_AV_DELTA_SECONDS = 0.5
+_MAX_BLACK_SECONDS = 0.3
+_MAX_FREEZE_SECONDS = 2.0
+_MIN_LOUDNESS_LUFS = -35.0
+_MAX_TRUE_PEAK_DBTP = 0.0
 
 
 class QualityRunner:
@@ -53,16 +64,23 @@ class QualityRunner:
         metadata: VideoMetadata | None,
         editor_provider: str = "ffmpeg",
         audio_silence_ratio: float | None = None,
-        research: "ResearchBundle | None" = None,
+        research: ResearchBundle | None = None,
+        deep_probe: bool | None = None,
+        overlay_boxes: Sequence[SafeZoneBox] | None = None,
     ) -> QualityReport:
+        if deep_probe is None:
+            deep_probe = self.config.quality.fail_on_blocker
         checks: list[CheckResult] = []
         checks.extend(self._media_checks(video, editor_provider))
+        if video is not None and deep_probe:
+            checks.extend(self._artifact_checks(Path(video.path)))
         if video is not None:
             checks.extend(self._length_agreement_checks(video, narration))
         checks.extend(self._narration_checks(narration))
         checks.extend(self._script_checks(script))
         checks.extend(self._storyboard_checks(storyboard))
         checks.extend(self._caption_checks(captions, narration))
+        checks.extend(self._safe_zone_checks(captions, overlay_boxes))
         checks.extend(self._music_checks(music))
         checks.extend(self._thumbnail_checks(thumbnail))
         checks.extend(self._metadata_checks(metadata))
@@ -73,7 +91,15 @@ class QualityRunner:
         warnings = [c for c in checks if not c.passed and c.severity == "warning"]
         score = _score(checks)
         passed = not blockers and score >= self.config.quality.min_acceptable_score
-        report = QualityReport(checks=tuple(checks), score=score, passed=passed)
+        reasons = (
+            tuple(
+                f"{c.name}: {c.message or (f'expected {c.expected}, measured {c.measured}' if c.expected else 'check failed')}"
+                + (f" ({c.suggestion})" if c.suggestion else "")
+                for c in blockers
+            )
+            or (("score below threshold",) if not passed else ())
+        )
+        report = QualityReport(checks=tuple(checks), score=score, passed=passed, failure_reasons=reasons)
         _logger.info(
             "quality report",
             extra={
@@ -167,6 +193,149 @@ class QualityRunner:
                 )
             )
         return checks
+
+    def _artifact_checks(self, path: Path) -> list[CheckResult]:
+        """Hard artifact checks driven by real ffprobe/ffmpeg measurements."""
+        if not path.is_file():
+            return [
+                CheckResult(
+                    name="artifact_probe_valid",
+                    passed=False,
+                    severity="blocker",
+                    message=f"rendered file missing: {path}",
+                    expected="readable mp4",
+                )
+            ]
+        try:
+            from app.quality.probes import analyze_video
+
+            analysis = analyze_video(path)
+        except Exception as exc:  # noqa: BLE001 - any probe failure is a hard blocker
+            return [
+                CheckResult(
+                    name="artifact_probe_valid",
+                    passed=False,
+                    severity="blocker",
+                    message=f"ffprobe/ffmpeg analysis failed: {exc}",
+                    expected="valid H.264/AAC MP4",
+                    suggestion="inspect the rendered MP4 with ffprobe and ffmpeg",
+                )
+            ]
+        streams = analysis.streams
+        defects = analysis.defects
+        expected_w = self.config.media.width
+        expected_h = self.config.media.height
+        resolution_ok = streams.width == expected_w and streams.height == expected_h
+        bitrate_ok = streams.bitrate_bps > 0 and streams.video_bitrate_bps > 0
+        lufs = defects.integrated_lufs
+        peak = defects.true_peak_db
+        return [
+            CheckResult(
+                name="ffprobe_exact_resolution",
+                passed=resolution_ok,
+                severity="blocker",
+                message=f"got {streams.width}x{streams.height}, expected {expected_w}x{expected_h}",
+                measured=streams.width / streams.height if streams.height else 0.0,
+                expected=f"{expected_w}x{expected_h}",
+                suggestion="fix the rendering canvas or export profile",
+            ),
+            CheckResult(
+                name="ffprobe_h264_aac",
+                passed=streams.has_video and streams.has_audio
+                and streams.video_codec == "h264" and streams.audio_codec == "aac",
+                severity="blocker",
+                message=f"streams: {streams.video_codec or 'none'}/{streams.audio_codec or 'none'}",
+                expected="h264/aac",
+                suggestion="encode with libx264 + aac",
+            ),
+            CheckResult(
+                name="ffprobe_nonzero_bitrate",
+                passed=bitrate_ok,
+                severity="blocker",
+                message=f"format bitrate {streams.bitrate_bps} bps, video bitrate {streams.video_bitrate_bps} bps",
+                measured=float(streams.bitrate_bps),
+                expected=">0 bps",
+                suggestion="re-encode the final MP4; an empty or truncated mux has zero bitrate",
+            ),
+            CheckResult(
+                name="ffprobe_av_duration_delta",
+                passed=streams.duration_delta_seconds <= _MAX_AV_DELTA_SECONDS,
+                severity="blocker",
+                message=(
+                    f"video {streams.video_duration_seconds:.2f}s vs audio "
+                    f"{streams.audio_duration_seconds:.2f}s (delta {streams.duration_delta_seconds:.2f}s)"
+                ),
+                measured=round(streams.duration_delta_seconds, 3),
+                expected=f"<={_MAX_AV_DELTA_SECONDS}s",
+                suggestion="check the audio mix chain and mux -shortest handling",
+            ),
+            CheckResult(
+                name="ffmpeg_no_black_spans",
+                passed=defects.max_black_seconds < _MAX_BLACK_SECONDS,
+                severity="blocker",
+                message=f"longest full-black span {defects.max_black_seconds:.2f}s",
+                measured=round(defects.max_black_seconds, 3),
+                expected=f"<{_MAX_BLACK_SECONDS}s",
+                suggestion="remove blank leading/trailing frames or failed scene renders",
+            ),
+            CheckResult(
+                name="ffmpeg_no_frozen_spans",
+                passed=defects.max_freeze_seconds < _MAX_FREEZE_SECONDS,
+                severity="blocker",
+                message=f"longest frozen video span {defects.max_freeze_seconds:.2f}s",
+                measured=round(defects.max_freeze_seconds, 3),
+                expected=f"<{_MAX_FREEZE_SECONDS}s",
+                suggestion="add motion to static scenes or fix a stalled timeline",
+            ),
+            CheckResult(
+                name="ffmpeg_audio_not_near_silent",
+                passed=lufs is not None and lufs >= _MIN_LOUDNESS_LUFS,
+                severity="blocker",
+                message="integrated loudness unavailable" if lufs is None else f"integrated loudness {lufs:.1f} LUFS",
+                measured=lufs,
+                expected=f">={_MIN_LOUDNESS_LUFS} LUFS",
+                suggestion="check TTS output and the loudnorm mix chain",
+            ),
+            CheckResult(
+                name="ffmpeg_audio_no_clipping",
+                passed=peak is not None and peak <= _MAX_TRUE_PEAK_DBTP,
+                severity="blocker",
+                message="true peak unavailable" if peak is None else f"true peak {peak:.1f} dBTP",
+                measured=peak,
+                expected=f"<={_MAX_TRUE_PEAK_DBTP} dBTP",
+                suggestion="lower loudnorm TP target or add a limiter before encoding",
+            ),
+        ]
+
+    def _safe_zone_checks(
+        self,
+        captions: CaptionSet | None,
+        overlay_boxes: Sequence[SafeZoneBox] | None,
+    ) -> list[CheckResult]:
+        """Validate caption/overlay coordinates against the Shorts reserved areas."""
+        if self.config.media.orientation != "portrait":
+            return []
+        boxes: list[SafeZoneBox] = list(overlay_boxes or [])
+        if not boxes and captions is not None and self.config.pipeline.enable_captions:
+            boxes = [
+                caption_box(
+                    f"caption-{cue.index:03d}",
+                    cue.text,
+                    font_size=56,
+                    width=self.config.media.width,
+                    height=self.config.media.height,
+                )
+                for cue in captions.cues
+            ]
+        if not boxes:
+            return []
+        return [
+            validate_shorts_safe_zone(
+                boxes,
+                width=self.config.media.width,
+                height=self.config.media.height,
+            )
+        ]
 
     def _research_checks(self, research) -> list[CheckResult]:
         """Evidence bar for long-form: claims should be backed by 2+ sources.

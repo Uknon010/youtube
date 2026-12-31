@@ -36,7 +36,7 @@ from app.core.providers.base import (
     VideoProvider,
 )
 from app.core.providers.registry import register
-from app.core.types import Shot, Storyboard
+from app.core.types import CaptionSet, Shot, Storyboard
 from app.video_generation.hyperframes import (
     build_manifest,
     build_project,
@@ -366,6 +366,7 @@ class HyperFramesVideoProvider(VideoProvider):
         fps: int | None = None,
         quality: str | None = None,
         project_dir: Path | str | None = None,
+        caption_set: CaptionSet | None = None,
     ) -> VideoClipResult:
         """Render the whole storyboard in one HyperFrames composition."""
         return render_hyperframes_storyboard(
@@ -378,6 +379,7 @@ class HyperFramesVideoProvider(VideoProvider):
             fps=fps,
             quality=quality or self._quality(),
             project_dir=project_dir,
+            caption_set=caption_set,
         )
 
     def prepare(self, spec: VideoModelSpec) -> None:

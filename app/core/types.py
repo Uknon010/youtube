@@ -484,6 +484,7 @@ class QualityReport(FrozenModel):
     checks: tuple[CheckResult, ...] = ()
     score: float = Field(default=0.0, ge=0.0, le=1.0)
     passed: bool = False
+    failure_reasons: tuple[str, ...] = ()
 
     @property
     def blockers(self) -> tuple[CheckResult, ...]:

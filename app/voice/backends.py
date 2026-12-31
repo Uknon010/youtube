@@ -1,8 +1,9 @@
 """Hosted TTS backends (unsupported without a key).
 
 ElevenLabs is disabled by default in Phase 1 because the free tier has variable
-quotas and (critically) a network dependency. Piper is offline-by-default and
-fully implemented in ``app/voice/piper_tts.py``.
+quotas and (critically) a network dependency. Piper is offline-by-default in
+``app/voice/piper_tts.py`` and Kokoro-82M is implemented in
+``app/voice/kokoro_tts.py``.
 """
 
 from __future__ import annotations
@@ -20,12 +21,15 @@ from app.core.providers.base import (
 )
 from app.core.providers.registry import register
 
+from app.voice import kokoro_tts as _kokoro_tts  # noqa: F401 - registers the kokoro TTS provider
+from app.voice.kokoro_tts import KokoroTTSProvider, build_kokoro
+
 _logger = get_logger("voice.backends")
 
 _NOT_IMPLEMENTED = NotImplementedYetError
 
 
-__all__: list[str] = []
+__all__: list[str] = ["KokoroTTSProvider", "build_kokoro"]
 
 
 @register(Capability.TTS, "elevenlabs", description="ElevenLabs hosted TTS (free tier, needs key)")

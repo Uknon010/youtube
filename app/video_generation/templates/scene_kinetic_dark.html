@@ -1,0 +1,172 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      overflow: hidden;
+      background: __HF_SURFACE__;
+      font-family: 'YAF Inter', 'Inter', sans-serif;
+      --safe-left: __HF_SAFE_LEFT__px;
+      --safe-right: __HF_SAFE_RIGHT__px;
+      --safe-width: __HF_SAFE_WIDTH__px;
+      --accent-top: __HF_ACCENT_TOP__px;
+      --content-top: __HF_CONTENT_TOP__px;
+      --caption-bottom: __HF_CAPTION_BOTTOM__px;
+    }
+    .scene-bg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      object-fit: cover;
+    }
+    .code-bg {
+      background:
+        radial-gradient(circle at 74% 28%, __HF_ACCENT_2__ 0%, transparent 44%),
+        radial-gradient(circle at 24% 66%, __HF_ACCENT__ 0%, transparent 40%),
+        linear-gradient(165deg, #070C17 0%, __HF_SURFACE__ 100%);
+    }
+    .grid {
+      position: absolute;
+      left: -80px;
+      top: -80px;
+      width: calc(__HF_WIDTH__px + 160px);
+      height: calc(__HF_HEIGHT__px + 160px);
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.12) 2px, transparent 2px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.12) 2px, transparent 2px);
+      background-size: 72px 72px;
+      mask-image: radial-gradient(circle at 50% 42%, #000 18%, transparent 82%);
+      -webkit-mask-image: radial-gradient(circle at 50% 42%, #000 18%, transparent 82%);
+      opacity: 0.3;
+      z-index: 1;
+    }
+    .glow {
+      position: absolute;
+      left: -140px;
+      top: 180px;
+      width: __HF_WIDTH__px;
+      height: __HF_WIDTH__px;
+      border-radius: 50%;
+      background: radial-gradient(circle, __HF_ACCENT__ 0%, transparent 62%);
+      opacity: 0.22;
+      z-index: 1;
+    }
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(4, 8, 18, 0.76) 0%,
+        rgba(4, 8, 18, 0.34) 34%,
+        rgba(4, 8, 18, 0.52) 62%,
+        rgba(4, 8, 18, 0.92) 88%,
+        rgba(4, 8, 18, 0.98) 100%
+      );
+      z-index: 1;
+    }
+    .glass-card {
+      position: absolute;
+      left: var(--safe-left);
+      width: var(--safe-width);
+      top: var(--content-top);
+      padding: 48px 46px 52px;
+      border-radius: 38px;
+      border: 2px solid rgba(255, 255, 255, 0.16);
+      background: linear-gradient(145deg, rgba(24, 34, 54, 0.72), rgba(10, 16, 30, 0.62));
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55), inset 0 2px 0 rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      overflow-wrap: anywhere;
+      z-index: 2;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 24px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.08);
+      color: __HF_ACCENT__;
+      font-family: 'YAF Inter', 'Inter', sans-serif;
+      font-size: __HF_EYEBROW_SIZE__px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .eyebrow::before {
+      content: '';
+      width: 12px;
+      height: 12px;
+      flex: 0 0 12px;
+      border-radius: 50%;
+      background: __HF_ACCENT__;
+      box-shadow: 0 0 18px __HF_ACCENT__;
+    }
+    .headline {
+      margin-top: 30px;
+      color: #F8FAFC;
+      font-family: 'YAF Montserrat', 'Montserrat', sans-serif;
+      font-size: __HF_HEADLINE_SIZE__px;
+      line-height: 1.05;
+      font-weight: 900;
+      letter-spacing: -0.03em;
+      text-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+    }
+    .accent-rule {
+      position: absolute;
+      left: calc(var(--safe-left) + 48px);
+      top: calc(var(--content-top) + 28px);
+      width: __HF_ACCENT_WIDTH__px;
+      height: 8px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, __HF_ACCENT__, __HF_ACCENT_2__);
+      box-shadow: 0 0 24px __HF_ACCENT__;
+      transform-origin: left center;
+      z-index: 3;
+    }
+    .progress-pill {
+      position: absolute;
+      left: calc(var(--safe-left) + (var(--safe-width) - 280px) / 2);
+      top: calc(__HF_HEIGHT__px - var(--caption-bottom) - 190px);
+      width: 280px;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      z-index: 3;
+    }
+    .progress-pill > span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, __HF_ACCENT__, __HF_ACCENT_2__);
+      transform-origin: left center;
+    }
+  </style>
+  <div id="root" data-composition-id="__HF_COMPOSITION_ID__" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__" data-style="kinetic_dark" data-beat="__HF_BEAT__">
+    __HF_MEDIA__
+    <div id="__HF_COMPOSITION_ID__-grid" class="grid"></div>
+    <div id="__HF_COMPOSITION_ID__-glow" class="glow"></div>
+    <div class="scrim"></div>
+    <div id="__HF_COMPOSITION_ID__-card" class="glass-card">
+      <div class="eyebrow" id="__HF_COMPOSITION_ID__-eyebrow">__HF_EYEBROW__</div>
+      <h1 class="headline" id="__HF_COMPOSITION_ID__-headline">__HF_HEADLINE__</h1>
+    </div>
+    <div class="accent-rule" id="__HF_COMPOSITION_ID__-accent"></div>
+    <div class="progress-pill"><span id="__HF_COMPOSITION_ID__-progress"></span></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+__HF_ANIMATION__
+    window.__timelines["__HF_COMPOSITION_ID__"] = tl;
+  </script>
+</template>

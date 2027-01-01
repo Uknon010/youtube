@@ -317,7 +317,13 @@ class Pipeline:
         service = build_video_generation_service(self.config)
         service.ensure_ready()
         captions = self._timed_captions_for(ctx)
-        clips = service.render_clips(ctx.storyboard, ctx.visuals, job_id=ctx.job_id, captions=captions)
+        clips = service.render_clips(
+            ctx.storyboard,
+            ctx.visuals,
+            job_id=ctx.job_id,
+            captions=captions,
+            narration=ctx.narration,
+        )
         return {"clips": clips}
 
     def _timed_captions_for(self, ctx: PipelineContext):
@@ -490,6 +496,14 @@ class Pipeline:
             overlay_boxes=self._hyperframes_overlay_boxes(ctx),
         )
         self._persist_artifact("published", ctx, "quality_report.json", report.to_dict())
+        if ctx.storyboard is not None and ctx.storyboard.shots:
+            from app.quality.contact_sheet import generate_contact_sheet
+
+            sheet_path = self.config.paths.published / ctx.job_id / "qa_contact_sheet.jpg"
+            try:
+                generate_contact_sheet(Path(video.path), ctx.storyboard.shots, sheet_path)
+            except Exception as exc:  # noqa: BLE001 - visual QA aid must never block the gate
+                _logger.warning("contact sheet failed", extra={"error": str(exc)})
         self._record_outcome(ctx, report, video)
         outputs: dict[str, object] = {"quality": report, "final_video": video}
         if self.config.quality.fail_on_blocker and not report.passed:
@@ -498,61 +512,73 @@ class Pipeline:
         return outputs
 
     def _hyperframes_overlay_boxes(self, ctx: PipelineContext):
-        """Read actual caption/overlay coordinates from the HyperFrames manifest."""
-        from app.quality.safe_zone import SafeZoneBox, caption_box, portrait_layout
+        """Read actual caption/headline coordinates from the HyperFrames manifest."""
+        from app.quality.safe_zone import (
+            SafeZoneBox,
+            caption_box,
+            overlay_boxes_from_manifest,
+            portrait_layout,
+            scene_content_box,
+        )
 
+        width, height = self.config.media.width, self.config.media.height
+        if self.config.media.orientation != "portrait":
+            return []
         clips_dir = self.config.paths.sub("clips", ctx.job_id, "")
         manifests = sorted(clips_dir.glob("*-hyperframes/manifest.json")) if clips_dir.is_dir() else []
-        layout = portrait_layout(self.config.media.width, self.config.media.height)
         if manifests:
             try:
                 import json
 
                 payload = json.loads(manifests[-1].read_text(encoding="utf-8"))
-                return [
-                    caption_box(
-                        str(item.get("element_id", f"caption-{index:03d}")),
-                        str(item.get("text", "")),
-                        font_size=int(item.get("font_size", 56)),
-                        width=self.config.media.width,
-                        height=self.config.media.height,
-                        bottom_from_edge=layout["caption_bottom"],
-                    )
-                    for index, item in enumerate(payload.get("captions", []), start=1)
-                ] + [
-                    SafeZoneBox(
-                        element_id="scene-content",
-                        x=float(layout["safe_x"]),
-                        y=float(layout["content_top"]),
-                        width=float(self.config.media.width - 2 * layout["safe_x"]),
-                        height=float(max(120, int(self.config.media.height * 0.16))),
-                    )
-                ]
+                boxes = overlay_boxes_from_manifest(payload, width=width, height=height)
+                if boxes:
+                    return boxes
             except Exception as exc:  # noqa: BLE001 - fall back to caption-derived boxes
                 _logger.warning("could not read HyperFrames manifest", extra={"error": str(exc)})
-        if ctx.captions is None or self.config.media.orientation != "portrait":
+        if ctx.captions is None:
             return []
-        boxes: list[SafeZoneBox] = []
-        for cue in ctx.captions.cues:
+        style = self.config.video_model.style
+        layout = portrait_layout(width, height, style)
+        boxes: list[SafeZoneBox] = [
+            caption_box(
+                f"caption-{cue.index:03d}",
+                cue.text,
+                font_size=56,
+                width=width,
+                height=height,
+                bottom_from_edge=layout["caption_bottom"],
+                style=style,
+            )
+            for cue in ctx.captions.cues
+        ]
+        if ctx.storyboard is not None and ctx.storyboard.shots:
+            for shot in ctx.storyboard.shots:
+                boxes.append(
+                    scene_content_box(
+                        f"scene-content-{shot.shot_id}",
+                        shot.on_screen_text or shot.caption or shot.beat_label,
+                        shot.beat_label,
+                        font_size=80,
+                        eyebrow_size=30,
+                        width=width,
+                        height=height,
+                        style=style,
+                    )
+                )
+        else:
             boxes.append(
-                caption_box(
-                    f"caption-{cue.index:03d}",
-                    cue.text,
-                    font_size=56,
-                    width=self.config.media.width,
-                    height=self.config.media.height,
-                    bottom_from_edge=layout["caption_bottom"],
+                scene_content_box(
+                    "scene-content",
+                    "Headline",
+                    "Hook",
+                    font_size=80,
+                    eyebrow_size=30,
+                    width=width,
+                    height=height,
+                    style=style,
                 )
             )
-        boxes.append(
-            SafeZoneBox(
-                element_id="scene-content",
-                x=float(layout["safe_x"]),
-                y=float(layout["content_top"]),
-                width=float(self.config.media.width - 2 * layout["safe_x"]),
-                height=float(max(120, int(self.config.media.height * 0.16))),
-            )
-        )
         return boxes
 
     def _stage_publishing(self, ctx: PipelineContext) -> dict[str, object]:

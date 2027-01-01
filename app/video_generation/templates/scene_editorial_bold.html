@@ -1,0 +1,169 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      overflow: hidden;
+      background: __HF_SURFACE__;
+      font-family: 'YAF Montserrat', 'Montserrat', sans-serif;
+      --safe-left: __HF_SAFE_LEFT__px;
+      --safe-right: __HF_SAFE_RIGHT__px;
+      --safe-width: __HF_SAFE_WIDTH__px;
+      --accent-top: __HF_ACCENT_TOP__px;
+      --content-top: __HF_CONTENT_TOP__px;
+      --caption-bottom: __HF_CAPTION_BOTTOM__px;
+    }
+    .scene-bg {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: __HF_WIDTH__px;
+      height: __HF_HEIGHT__px;
+      object-fit: cover;
+    }
+    .code-bg {
+      background:
+        radial-gradient(circle at 22% 20%, __HF_ACCENT__ 0%, transparent 40%),
+        radial-gradient(circle at 82% 62%, __HF_ACCENT_2__ 0%, transparent 42%),
+        linear-gradient(155deg, __HF_SURFACE__ 0%, #0B1220 100%);
+    }
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(7, 13, 26, 0.68) 0%,
+        rgba(7, 13, 26, 0.22) 30%,
+        rgba(7, 13, 26, 0.35) 56%,
+        rgba(7, 13, 26, 0.90) 80%,
+        rgba(7, 13, 26, 0.96) 100%
+      );
+    }
+    .accent-rule {
+      position: absolute;
+      left: var(--safe-left);
+      top: var(--accent-top);
+      width: __HF_ACCENT_WIDTH__px;
+      height: 12px;
+      border-radius: 6px;
+      background: __HF_ACCENT__;
+      box-shadow: 0 0 28px __HF_ACCENT__;
+      z-index: 4;
+    }
+    .progress-bar {
+      position: absolute;
+      left: var(--safe-left);
+      right: calc(__HF_WIDTH__px - var(--safe-right));
+      top: calc(var(--accent-top) + 26px);
+      height: 6px;
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+      opacity: 0;
+      z-index: 4;
+    }
+    .progress-bar > span {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, __HF_ACCENT__, __HF_ACCENT_2__);
+      transform-origin: left center;
+    }
+    .content {
+      position: absolute;
+      left: var(--safe-left);
+      width: var(--safe-width);
+      top: var(--content-top);
+      overflow-wrap: anywhere;
+      z-index: 2;
+    }
+    .eyebrow {
+      display: inline-block;
+      padding: 12px 26px;
+      border-radius: 999px;
+      border: 2px solid __HF_ACCENT__;
+      background: rgba(7, 13, 26, 0.84);
+      color: __HF_ACCENT__;
+      font-family: 'YAF Inter', 'Inter', sans-serif;
+      font-size: __HF_EYEBROW_SIZE__px;
+      font-weight: 700;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .headline {
+      margin-top: 28px;
+      color: #FFFFFF;
+      font-size: __HF_HEADLINE_SIZE__px;
+      line-height: 1.06;
+      font-weight: 900;
+      letter-spacing: -0.025em;
+      text-shadow: 0 8px 34px rgba(0, 0, 0, 0.72);
+    }
+    #root[data-beat="hook"] .content,
+    #root[data-beat="payoff"] .content {
+      text-align: center;
+    }
+    #root[data-beat="hook"] .accent-rule {
+      left: calc(var(--safe-left) + (var(--safe-width) - __HF_ACCENT_WIDTH__px) / 2);
+    }
+    #root[data-beat="hook"] .headline {
+      font-size: __HF_HOOK_HEADLINE_SIZE__px;
+      line-height: 1.02;
+      letter-spacing: -0.035em;
+    }
+    #root[data-beat="core"] .content {
+      text-align: left;
+      padding: 40px 44px 44px 48px;
+      border-left: 10px solid __HF_ACCENT__;
+      border-radius: 0 32px 32px 0;
+      background: rgba(8, 15, 30, 0.82);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+    #root[data-beat="core"] .headline {
+      margin-top: 24px;
+      font-size: __HF_HEADLINE_SIZE__px;
+    }
+    #root[data-beat="core"] .progress-bar {
+      opacity: 1;
+    }
+    #root[data-beat="payoff"] .content {
+      padding: 46px 44px 50px;
+      border-radius: 34px;
+      background: __HF_ACCENT__;
+      box-shadow: 0 26px 70px rgba(0, 0, 0, 0.52);
+    }
+    #root[data-beat="payoff"] .headline {
+      color: #08101F;
+      text-shadow: none;
+    }
+    #root[data-beat="payoff"] .eyebrow {
+      color: #08101F;
+      border-color: #08101F;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    #root[data-beat="payoff"] .accent-rule {
+      background: #FFFFFF;
+      box-shadow: 0 0 24px rgba(255, 255, 255, 0.55);
+      left: calc(var(--safe-left) + (var(--safe-width) - __HF_ACCENT_WIDTH__px) / 2);
+    }
+  </style>
+  <div id="root" data-composition-id="__HF_COMPOSITION_ID__" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__" data-style="editorial_bold" data-beat="__HF_BEAT__">
+    __HF_MEDIA__
+    <div class="scrim"></div>
+    <div class="progress-bar" id="__HF_COMPOSITION_ID__-progress"><span id="__HF_COMPOSITION_ID__-progress-fill"></span></div>
+    <div class="accent-rule" id="__HF_COMPOSITION_ID__-accent"></div>
+    <div class="content" id="__HF_COMPOSITION_ID__-content">
+      <div class="eyebrow" id="__HF_COMPOSITION_ID__-eyebrow">__HF_EYEBROW__</div>
+      <h1 class="headline" id="__HF_COMPOSITION_ID__-headline">__HF_HEADLINE__</h1>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+__HF_ANIMATION__
+    window.__timelines["__HF_COMPOSITION_ID__"] = tl;
+  </script>
+</template>

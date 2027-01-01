@@ -5,8 +5,73 @@
     <meta name="viewport" content="width=__HF_WIDTH__, height=__HF_HEIGHT__" />
     <script src="__HF_GSAP_SRC__"></script>
     <style>
+      @font-face {
+        font-family: 'YAF Montserrat';
+        src: url('assets/fonts/Montserrat-Regular.otf') format('opentype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Montserrat';
+        src: url('assets/fonts/Montserrat-SemiBold.otf') format('opentype');
+        font-weight: 600;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Montserrat';
+        src: url('assets/fonts/Montserrat-Bold.otf') format('opentype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Montserrat';
+        src: url('assets/fonts/Montserrat-ExtraBold.otf') format('opentype');
+        font-weight: 800;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Montserrat';
+        src: url('assets/fonts/Montserrat-Black.otf') format('opentype');
+        font-weight: 900;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Inter';
+        src: url('assets/fonts/Inter-Regular.otf') format('opentype');
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Inter';
+        src: url('assets/fonts/Inter-SemiBold.otf') format('opentype');
+        font-weight: 600;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Inter';
+        src: url('assets/fonts/Inter-Bold.otf') format('opentype');
+        font-weight: 700;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: 'YAF Inter';
+        src: url('assets/fonts/Inter-Black.otf') format('opentype');
+        font-weight: 900;
+        font-style: normal;
+        font-display: block;
+      }
       :root {
         --ground: __HF_SURFACE__;
+        --font-display: 'YAF Montserrat', 'Montserrat', sans-serif;
+        --font-ui: 'YAF Inter', 'Inter', sans-serif;
       }
       * {
         margin: 0;
@@ -20,6 +85,7 @@
         height: __HF_HEIGHT__px;
         overflow: hidden;
         background: var(--ground);
+        font-family: var(--font-display);
       }
       #root {
         position: relative;
@@ -36,7 +102,7 @@
     </style>
   </head>
   <body>
-    <div id="root" __HF_ROOT_ATTRS__>
+    <div id="root" __HF_ROOT_ATTRS__ data-style="__HF_STYLE__">
       <div id="main-backdrop"></div>
 __HF_HOSTS__
 __HF_AUDIO__

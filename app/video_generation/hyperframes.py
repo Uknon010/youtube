@@ -26,8 +26,14 @@ from app.core.ffmpeg import probe_json
 from app.core.logging import get_logger
 from app.core.paths import PROJECT_ROOT
 from app.core.providers.base import VideoClipResult
-from app.core.types import CaptionSet, Shot, Storyboard
-from app.quality.safe_zone import SafeZoneBox, caption_box, portrait_layout
+from app.core.types import CaptionSet, Narration, Shot, Storyboard
+from app.quality.safe_zone import (
+    DEFAULT_STYLE,
+    VALID_STYLES,
+    SafeZoneBox,
+    overlay_boxes_from_manifest,
+    portrait_layout,
+)
 
 _logger = get_logger("video_generation.hyperframes")
 
@@ -35,6 +41,7 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 MINIMUM_NODE = (22, 19, 0)
 BINARY_ENV_VARS = ("YAF_HYPERFRAMES_BINARY", "HYPERFRAMES_BINARY")
 GSAP_ENV_VARS = ("YAF_HYPERFRAMES_GSAP_BUNDLE", "HYPERFRAMES_GSAP_BUNDLE")
+STYLE_ENV_VAR = "YAF_VIDEO_TEMPLATE_STYLE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +87,7 @@ class CaptionSpec:
     duration_seconds: float
     text: str
     font_size: int
+    words: tuple[tuple[str, float, float], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -88,6 +96,7 @@ class CaptionSpec:
             "duration_seconds": self.duration_seconds,
             "text": self.text,
             "font_size": self.font_size,
+            "words": [[word, start, end] for word, start, end in self.words],
         }
 
 
@@ -122,6 +131,7 @@ class HyperFramesManifest:
     fps: int = 30
     duration_seconds: float = 0.0
     palette: tuple[str, ...] = ("#0F172A", "#38BDF8", "#F472B6")
+    style: str = DEFAULT_STYLE
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -134,6 +144,7 @@ class HyperFramesManifest:
             "fps": self.fps,
             "duration_seconds": self.duration_seconds,
             "palette": list(self.palette),
+            "style": self.style,
         }
 
 
@@ -319,11 +330,84 @@ def _beat_title(label: str) -> str:
     return cleaned.title() if cleaned else "Shot"
 
 
-def _layout(width: int, height: int) -> dict[str, int]:
+def resolve_style(style: str | None = None, *, extra: Mapping[str, Any] | None = None) -> str:
+    """Resolve the template style from explicit arg, provider extra, env or config."""
+    candidates: list[object] = [style, (extra or {}).get("style"), os.environ.get(STYLE_ENV_VAR)]
+    try:
+        from app.core.config import get_config
+
+        candidates.append(get_config().video_model.style)
+    except Exception:  # noqa: BLE001 - config is optional when calling helpers directly
+        pass
+    for candidate in candidates:
+        if candidate is None or candidate == "":
+            continue
+        value = str(candidate).strip()
+        if value in VALID_STYLES:
+            return value
+        _logger.warning("unknown HyperFrames style", extra={"style": value, "default": DEFAULT_STYLE})
+        return DEFAULT_STYLE
+    return DEFAULT_STYLE
+
+
+def _beat_group(label: str) -> str:
+    key = label.strip().lower().replace("-", "_")
+    if key in {"hook", "intro", "opening"}:
+        return "hook"
+    if key in {"payoff", "cta", "outro", "conclusion", "closing", "twist"}:
+        return "payoff"
+    return "core"
+
+
+def _sidecar_word_timestamps(narration: Narration | None) -> list[tuple[float, float]]:
+    if narration is None:
+        return []
+    wav = Path(narration.audio_path)
+    sidecar = wav.with_name(f"{wav.stem}.timestamps.json")
+    if not sidecar.is_file():
+        return []
+    try:
+        payload = json.loads(sidecar.read_text(encoding="utf-8"))
+        entries = payload.get("word_timestamps") or []
+        return [(float(item[0]), float(item[1])) for item in entries if len(item) >= 2]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _caption_words(
+    text: str,
+    start: float,
+    duration: float,
+    timings: Sequence[tuple[float, float]],
+    cursor: int,
+) -> tuple[tuple[tuple[str, float, float], ...], int]:
+    """Pair each word with Kokoro's exact timestamps, or spread evenly as fallback."""
+    words = text.split()
+    if not words:
+        return (), cursor
+    if cursor + len(words) <= len(timings):
+        span = timings[cursor : cursor + len(words)]
+        if all(end > start_word for start_word, end in span):
+            return tuple(
+                (word, round(start_word, 3), round(end, 3))
+                for word, (start_word, end) in zip(words, span, strict=True)
+            ), cursor + len(words)
+    per = duration / len(words)
+    return tuple(
+        (word, round(start + index * per, 3), round(start + (index + 1) * per, 3))
+        for index, word in enumerate(words)
+    ), cursor
+
+
+def _layout(width: int, height: int, style: str = DEFAULT_STYLE) -> dict[str, int]:
     if height >= width:
-        return portrait_layout(width, height)
+        return portrait_layout(width, height, style)
+    safe_x = max(120, int(width * 0.1))
     return {
-        "safe_x": max(120, int(width * 0.1)),
+        "safe_x": safe_x,
+        "safe_left": safe_x,
+        "safe_right": width - safe_x,
+        "safe_width": width - 2 * safe_x,
         "accent_top": max(100, int(height * 0.11)),
         "content_top": int(height * 0.3),
         "caption_bottom": max(90, int(height * 0.09)),
@@ -408,10 +492,14 @@ def build_manifest(
     music_gain_db: float = -20.0,
     fps: int | None = None,
     caption_set: CaptionSet | None = None,
+    style: str | None = None,
+    word_timestamps: Sequence[tuple[float, float]] | None = None,
+    narration: Narration | None = None,
 ) -> HyperFramesManifest:
     """Build the deterministic scene/caption/audio manifest from a storyboard."""
     if not storyboard.shots:
         raise ProviderError("hyperframes", "storyboard has no shots to render")
+    style_value = resolve_style(style)
     images = _visual_map(visuals)
     palette = tuple(storyboard.palette) or ("#0F172A", "#38BDF8", "#F472B6")
     surface = palette[0] or "#0F172A"
@@ -419,6 +507,11 @@ def build_manifest(
     scenes: list[SceneSpec] = []
     captions: list[CaptionSpec] = []
     audio: list[AudioSpec] = []
+    timings = list(word_timestamps) if word_timestamps is not None else (
+        list(narration.word_timestamps) if narration is not None else []
+    )
+    if not timings:
+        timings = _sidecar_word_timestamps(narration)
 
     for index, shot in enumerate(storyboard.shots):
         cid = _safe_id(f"scene-{index + 1:02d}-{shot.shot_id}")
@@ -459,6 +552,7 @@ def build_manifest(
             end = round(min(end, next_start), 3)
             if end > start:
                 _, caption_font, _ = _font_sizes(caption_text, storyboard.width, storyboard.height)
+                words, _ = _caption_words(caption_text, start, end - start, timings, 0)
                 captions.append(
                     CaptionSpec(
                         element_id=f"cap-{index + 1:02d}",
@@ -466,21 +560,28 @@ def build_manifest(
                         duration_seconds=round(end - start, 3),
                         text=caption_text,
                         font_size=caption_font,
+                        words=words,
                     )
                 )
 
     if caption_set is not None and caption_set.cues:
-        captions = [
-            CaptionSpec(
-                element_id=f"cap-{cue.index:03d}",
-                start_seconds=round(cue.start_seconds, 3),
-                duration_seconds=round(cue.duration, 3),
-                text=cue.text,
-                font_size=_font_sizes(cue.text, storyboard.width, storyboard.height)[1],
+        built: list[CaptionSpec] = []
+        cursor = 0
+        for cue in caption_set.cues:
+            if cue.duration <= 0:
+                continue
+            words, cursor = _caption_words(cue.text, cue.start_seconds, cue.duration, timings, cursor)
+            built.append(
+                CaptionSpec(
+                    element_id=f"cap-{cue.index:03d}",
+                    start_seconds=round(cue.start_seconds, 3),
+                    duration_seconds=round(cue.duration, 3),
+                    text=cue.text,
+                    font_size=_font_sizes(cue.text, storyboard.width, storyboard.height)[1],
+                    words=words,
+                )
             )
-            for cue in caption_set.cues
-            if cue.duration > 0
-        ]
+        captions = built
 
     for element_id, raw_path, track_index, volume in (
         ("narration", narration_path, 10, 1.0),
@@ -512,12 +613,14 @@ def build_manifest(
         fps=fps or storyboard.fps,
         duration_seconds=duration,
         palette=palette,
+        style=style_value,
     )
 
 
-def _scene_animation(scene: SceneSpec) -> str:
+def _scene_animation(scene: SceneSpec, style: str = DEFAULT_STYLE) -> str:
     seconds = scene.duration_seconds
     cid = scene.composition_id
+    beat = _beat_group(scene.beat_label)
     motion = scene.motion if scene.motion in {"static", "pan", "zoom_in", "zoom_out", "parallax"} else "zoom_in"
     if motion == "zoom_in":
         bg_start, bg_end = "{scale:1.04, x:0, y:0}", "{scale:1.13, x:0, y:0, ease:'none'}"
@@ -531,38 +634,92 @@ def _scene_animation(scene: SceneSpec) -> str:
         bg_start, bg_end = "{scale:1.02, x:0, y:0}", "{scale:1.05, x:0, y:0, ease:'none'}"
     lines = [
         f"    tl.fromTo('#{cid}-bg', {bg_start}, {{...{bg_end}, duration:{seconds}, immediateRender:false}}, 0);",
-        f"    tl.fromTo('#{cid}-accent', {{scaleX:0.2, transformOrigin:'left center'}}, "
-        f"{{scaleX:1, duration:{min(0.6, seconds / 3):.3f}, ease:'power3.out', immediateRender:false}}, 0);",
-        f"    tl.fromTo('#{cid}-content', {{opacity:1, y:16}}, "
-        f"{{opacity:1, y:0, duration:{min(0.45, seconds / 3):.3f}, ease:'power3.out', immediateRender:false}}, 0);",
     ]
+    if style == "kinetic_dark":
+        lines.extend(
+            [
+                f"    tl.fromTo('#{cid}-grid', {{x:0, y:0, opacity:0.22}}, "
+                f"{{x:-36, y:-24, opacity:0.34, duration:{seconds}, ease:'none', immediateRender:false}}, 0);",
+                f"    tl.fromTo('#{cid}-glow', {{x:0, y:0, scale:0.92, opacity:0.16}}, "
+                f"{{x:60, y:-40, scale:1.14, opacity:0.30, duration:{seconds}, ease:'none', immediateRender:false}}, 0);",
+                f"    tl.fromTo('#{cid}-card', {{opacity:0, y:30, scale:0.97}}, "
+                f"{{opacity:1, y:0, scale:1, duration:{min(0.55, seconds / 3):.3f}, "
+                f"ease:'power3.out', immediateRender:false}}, 0);",
+                f"    tl.fromTo('#{cid}-eyebrow', {{opacity:0, x:-18}}, "
+                f"{{opacity:1, x:0, duration:{min(0.32, seconds / 4):.3f}, "
+                f"ease:'power2.out', immediateRender:false}}, 0.08);",
+                f"    tl.fromTo('#{cid}-headline', {{opacity:0, y:22}}, "
+                f"{{opacity:1, y:0, duration:{min(0.42, seconds / 3):.3f}, "
+                f"ease:'power3.out', immediateRender:false}}, 0.20);",
+                f"    tl.fromTo('#{cid}-accent', {{scaleX:0.05, transformOrigin:'left center'}}, "
+                f"{{scaleX:1, duration:{min(0.48, seconds / 3):.3f}, "
+                f"ease:'power3.out', immediateRender:false}}, 0.32);",
+                f"    tl.fromTo('#{cid}-progress', {{scaleX:0, transformOrigin:'left center'}}, "
+                f"{{scaleX:1, duration:{seconds}, ease:'none', immediateRender:false}}, 0);",
+            ]
+        )
+        return "\n".join(lines)
+
+    accent_start = "{scaleX:0.1, transformOrigin:'left center'}"
+    if beat == "hook":
+        content_start, content_end = "{opacity:0, scale:0.86, y:28}", "opacity:1, scale:1, y:0"
+    elif beat == "core":
+        content_start, content_end = "{opacity:0, x:-36}", "opacity:1, x:0"
+    else:
+        content_start, content_end = "{opacity:0, scale:0.92, y:24}", "opacity:1, scale:1, y:0"
+    lines.extend(
+        [
+            f"    tl.fromTo('#{cid}-accent', {accent_start}, "
+            f"{{scaleX:1, duration:{min(0.6, seconds / 3):.3f}, ease:'power3.out', immediateRender:false}}, 0);",
+            f"    tl.fromTo('#{cid}-content', {content_start}, "
+            f"{{{content_end}, duration:{min(0.5, seconds / 3):.3f}, "
+            f"ease:'power3.out', immediateRender:false}}, 0);",
+            f"    tl.fromTo('#{cid}-eyebrow', {{opacity:0, y:10}}, "
+            f"{{opacity:1, y:0, duration:{min(0.3, seconds / 4):.3f}, "
+            f"ease:'power2.out', immediateRender:false}}, 0.06);",
+        ]
+    )
+    if beat == "core":
+        lines.append(
+            f"    tl.fromTo('#{cid}-progress-fill', {{scaleX:0, transformOrigin:'left center'}}, "
+            f"{{scaleX:1, duration:{seconds}, ease:'none', immediateRender:false}}, 0);"
+        )
     return "\n".join(lines)
 
 
 def _render_scene(scene: SceneSpec, manifest: HyperFramesManifest) -> str:
-    layout = _layout(manifest.width, manifest.height)
-    template = (TEMPLATES_DIR / "scene.html").read_text(encoding="utf-8")
+    style = manifest.style if manifest.style in VALID_STYLES else DEFAULT_STYLE
+    layout = _layout(manifest.width, manifest.height, style)
+    template = (TEMPLATES_DIR / f"scene_{style}.html").read_text(encoding="utf-8")
     asset_name = f"{scene.composition_id}-visual{scene.visual_path.suffix.lower()}" if scene.visual_path else ""
     if scene.visual_path:
         media = f'    <img id="{scene.composition_id}-bg" class="scene-bg" src="assets/{asset_name}" alt="" />'
     else:
         media = f'    <div id="{scene.composition_id}-bg" class="scene-bg code-bg"></div>'
+    beat = _beat_group(scene.beat_label)
+    accent_width = min(layout["safe_width"], 720 if beat == "hook" else (260 if beat == "core" else 420))
     replacements = {
         "__HF_WIDTH__": str(manifest.width),
         "__HF_HEIGHT__": str(manifest.height),
-        "__HF_SAFE_X__": str(layout["safe_x"]),
+        "__HF_SAFE_LEFT__": str(layout["safe_left"]),
+        "__HF_SAFE_RIGHT__": str(layout["safe_right"]),
+        "__HF_SAFE_WIDTH__": str(layout["safe_width"]),
         "__HF_ACCENT_TOP__": str(layout["accent_top"]),
         "__HF_CONTENT_TOP__": str(layout["content_top"]),
+        "__HF_CAPTION_BOTTOM__": str(layout["caption_bottom"]),
+        "__HF_ACCENT_WIDTH__": str(accent_width),
+        "__HF_HOOK_HEADLINE_SIZE__": str(min(120, round(scene.headline_size * 1.16))),
         "__HF_SURFACE__": scene.surface,
         "__HF_ACCENT__": scene.accent,
         "__HF_ACCENT_2__": scene.accent_2,
         "__HF_EYEBROW_SIZE__": str(scene.eyebrow_size),
         "__HF_HEADLINE_SIZE__": str(scene.headline_size),
         "__HF_COMPOSITION_ID__": scene.composition_id,
+        "__HF_BEAT__": beat,
         "__HF_MEDIA__": media,
         "__HF_EYEBROW__": html.escape(_beat_title(scene.beat_label)),
         "__HF_HEADLINE__": html.escape(scene.headline),
-        "__HF_ANIMATION__": _scene_animation(scene),
+        "__HF_ANIMATION__": _scene_animation(scene, style),
     }
     for key, value in replacements.items():
         template = template.replace(key, value)
@@ -570,39 +727,66 @@ def _render_scene(scene: SceneSpec, manifest: HyperFramesManifest) -> str:
 
 
 def _render_captions(manifest: HyperFramesManifest) -> str:
-    layout = _layout(manifest.width, manifest.height)
+    style = manifest.style if manifest.style in VALID_STYLES else DEFAULT_STYLE
+    layout = _layout(manifest.width, manifest.height, style)
+    accent = manifest.palette[1] if len(manifest.palette) > 1 else "#38BDF8"
     template = (TEMPLATES_DIR / "captions.html").read_text(encoding="utf-8")
     groups: list[str] = []
     animation: list[str] = []
     for caption in manifest.captions:
         text_id = f"{caption.element_id}-text"
+        if caption.words:
+            spans = " ".join(
+                f'<span class="word" id="{text_id}-w{index:02d}">{html.escape(word)}</span>'
+                for index, (word, _, _) in enumerate(caption.words)
+            )
+        else:
+            spans = html.escape(caption.text)
         groups.append(
             f'    <div id="{caption.element_id}" class="clip caption-wrap" '
             f'data-start="{caption.start_seconds}" data-duration="{caption.duration_seconds}" '
             f'data-track-index="0">\n'
             f'      <div class="caption" id="{text_id}" style="font-size:{caption.font_size}px">'
-            f"{html.escape(caption.text)}</div>\n"
+            f"{spans}</div>\n"
             f"    </div>"
         )
+        end = round(caption.start_seconds + caption.duration_seconds, 3)
         fade_in = min(0.25, caption.duration_seconds / 3)
         animation.append(
             f"    tl.fromTo('#{text_id}', {{opacity:0, y:16}}, "
             f"{{opacity:1, y:0, duration:{fade_in:.3f}, ease:'power2.out', immediateRender:false}}, "
             f"{caption.start_seconds});"
         )
+        for index, (_, word_start, word_end) in enumerate(caption.words):
+            wid = f"{text_id}-w{index:02d}"
+            active_start = round(max(caption.start_seconds, word_start), 3)
+            active_end = round(min(end, max(word_start + 0.04, word_end)), 3)
+            pop = round(min(0.16, max(0.04, (active_end - active_start) / 2)), 3)
+            animation.append(
+                f"    tl.fromTo('#{wid}', {{color:'#FFFFFF', scale:1}}, "
+                f"{{color:'{accent}', scale:1.14, duration:{pop:.3f}, ease:'power2.out', immediateRender:false}}, "
+                f"{active_start});"
+            )
+            release = round(max(active_start + pop, active_end - pop), 3)
+            animation.append(
+                f"    tl.to('#{wid}', {{color:'#FFFFFF', scale:1, duration:{pop:.3f}, ease:'power2.in'}}, {release});"
+            )
         if caption.duration_seconds > 0.45:
-            fade_out_start = round(caption.start_seconds + caption.duration_seconds - 0.16, 3)
-            end = round(caption.start_seconds + caption.duration_seconds, 3)
+            fade_out_start = round(end - 0.16, 3)
             animation.append(
                 f"    tl.to('#{text_id}', {{opacity:0, duration:0.16, ease:'power2.in'}}, {fade_out_start});"
             )
-            animation.append(f"    tl.set('#{text_id}', {{opacity:0}}, {end});")
+        animation.append(f"    tl.set('#{text_id}', {{opacity:0}}, {end});")
     replacements = {
         "__HF_WIDTH__": str(manifest.width),
         "__HF_HEIGHT__": str(manifest.height),
-        "__HF_SAFE_X__": str(layout["safe_x"]),
+        "__HF_SAFE_LEFT__": str(layout["safe_left"]),
+        "__HF_SAFE_RIGHT__": str(layout["safe_right"]),
+        "__HF_SAFE_WIDTH__": str(layout["safe_width"]),
         "__HF_CAPTION_BOTTOM__": str(layout["caption_bottom"]),
         "__HF_CAPTION_WIDTH__": str(layout["caption_width"]),
+        "__HF_ACCENT__": accent,
+        "__HF_STYLE__": style,
         "__HF_GROUPS__": "\n".join(groups),
         "__HF_ANIMATION__": "\n".join(animation),
     }
@@ -627,6 +811,9 @@ def build_project(manifest: HyperFramesManifest, project_dir: Path) -> HyperFram
     assets_dir.mkdir(parents=True, exist_ok=True)
     compositions_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(gsap, assets_dir / "gsap.min.js")
+    font_dir = TEMPLATES_DIR / "fonts"
+    if font_dir.is_dir():
+        shutil.copytree(font_dir, assets_dir / "fonts", dirs_exist_ok=True)
     gsap_src = "assets/gsap.min.js"
 
     audio_by_id: dict[str, str] = {}
@@ -678,6 +865,7 @@ def build_project(manifest: HyperFramesManifest, project_dir: Path) -> HyperFram
         "__HF_WIDTH__": str(manifest.width),
         "__HF_HEIGHT__": str(manifest.height),
         "__HF_GSAP_SRC__": gsap_src,
+        "__HF_STYLE__": manifest.style,
         "__HF_SURFACE__": manifest.palette[0] or "#0F172A",
         "__HF_ROOT_ATTRS__": root_attrs,
         "__HF_HOSTS__": "\n".join(hosts),
@@ -710,31 +898,14 @@ def build_project(manifest: HyperFramesManifest, project_dir: Path) -> HyperFram
 
 
 def manifest_overlay_boxes(manifest: HyperFramesManifest) -> list[SafeZoneBox]:
-    """Compute caption/headline bounding boxes for the Shorts safe-zone check."""
-    layout = _layout(manifest.width, manifest.height)
-    boxes: list[SafeZoneBox] = []
-    for caption in manifest.captions:
-        boxes.append(
-            caption_box(
-                caption.element_id,
-                caption.text,
-                font_size=caption.font_size,
-                width=manifest.width,
-                height=manifest.height,
-                bottom_from_edge=layout["caption_bottom"],
-            )
-        )
-    if manifest.height >= manifest.width:
-        boxes.append(
-            SafeZoneBox(
-                element_id="scene-content",
-                x=float(layout["safe_x"]),
-                y=float(layout["content_top"]),
-                width=float(manifest.width - 2 * layout["safe_x"]),
-                height=float(max(120, int(manifest.height * 0.16))),
-            )
-        )
-    return boxes
+    """Compute real caption/headline bounding boxes for the Shorts safe-zone check."""
+    if manifest.height < manifest.width:
+        return []
+    return overlay_boxes_from_manifest(
+        manifest.to_dict(),
+        width=manifest.width,
+        height=manifest.height,
+    )
 
 
 def _rational_to_float(value: str) -> float:
@@ -854,6 +1025,9 @@ def render_storyboard(
     binary: Path | None = None,
     timeout: int = 1800,
     caption_set: CaptionSet | None = None,
+    style: str | None = None,
+    word_timestamps: Sequence[tuple[float, float]] | None = None,
+    narration: Narration | None = None,
 ) -> VideoClipResult:
     """Build and render a full storyboard composition in one local HyperFrames pass."""
     manifest = build_manifest(
@@ -864,6 +1038,9 @@ def render_storyboard(
         music_gain_db=music_gain_db,
         fps=fps,
         caption_set=caption_set,
+        style=style,
+        word_timestamps=word_timestamps,
+        narration=narration,
     )
     output = Path(output_path).resolve()
     directory = Path(project_dir) if project_dir else output.parent / f"{output.stem}-hyperframes"
@@ -886,6 +1063,7 @@ __all__ = [
     "HyperFramesManifest",
     "HyperFramesProject",
     "SceneSpec",
+    "STYLE_ENV_VAR",
     "build_manifest",
     "build_project",
     "find_gsap_bundle",
@@ -895,6 +1073,7 @@ __all__ = [
     "probe_video",
     "render_project",
     "render_storyboard",
+    "resolve_style",
     "run_hyperframes",
     "slice_storyboard",
 ]

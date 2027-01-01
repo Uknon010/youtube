@@ -106,6 +106,7 @@ class VideoModelSection:
     seed: int | None = None
     max_shots: int = 6
     download_weights: bool = False
+    style: str = "editorial_bold"
     extra: dict[str, Any] = field(default_factory=dict)
 
     def resolved_checkpoint(self) -> str:
@@ -150,6 +151,7 @@ class MediaSection:
     sample_rate: int = 44100
     music_gain_db: float = -20.0
     keep_edit_intermediates: bool = False
+    sfx_library_dir: str = ""
 
     @property
     def orientation(self) -> str:
@@ -598,6 +600,7 @@ def load_config(
 GLOBAL_ENV_ALIASES: dict[str, tuple[str, str]] = {
     "VIDEO_MODEL_CHECKPOINT": ("video_model", "checkpoint"),
     "VIDEO_MODEL_BACKEND": ("video_model", "backend"),
+    "VIDEO_TEMPLATE_STYLE": ("video_model", "style"),
     "COMPUTE_PROVIDER": ("compute", "provider"),
     "COMPUTE_GPU_COUNT": ("compute", "gpu_count"),
     "COMPUTE_GPU_TYPE": ("compute", "gpu_type"),
@@ -609,6 +612,7 @@ GLOBAL_ENV_ALIASES: dict[str, tuple[str, str]] = {
     "PIPELINE_SEED": ("pipeline", "seed"),
     "MUSIC_GAIN_DB": ("media", "music_gain_db"),
     "MEDIA_KEEP_EDIT_INTERMEDIATES": ("media", "keep_edit_intermediates"),
+    "SFX_LIBRARY_DIR": ("media", "sfx_library_dir"),
     "PIPELINE_MIN_FREE_GB": ("pipeline", "min_free_gb"),
     "GEMINI_API_KEY": ("llm", "api_key"),
     "YOUTUBE_CLIENT_ID": ("youtube", "client_id"),

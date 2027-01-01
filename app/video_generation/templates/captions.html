@@ -5,14 +5,18 @@
       inset: 0;
       width: __HF_WIDTH__px;
       height: __HF_HEIGHT__px;
-      --safe-x: __HF_SAFE_X__px;
+      --safe-left: __HF_SAFE_LEFT__px;
+      --safe-right: __HF_SAFE_RIGHT__px;
+      --safe-width: __HF_SAFE_WIDTH__px;
       --caption-bottom: __HF_CAPTION_BOTTOM__px;
       --caption-width: __HF_CAPTION_WIDTH__px;
+      --caption-accent: __HF_ACCENT__;
+      font-family: 'YAF Inter', 'Inter', sans-serif;
     }
     .caption-wrap {
       position: absolute;
-      left: var(--safe-x);
-      right: var(--safe-x);
+      left: var(--safe-left);
+      width: var(--safe-width);
       bottom: var(--caption-bottom);
       display: flex;
       justify-content: center;
@@ -20,19 +24,33 @@
     }
     .caption {
       max-width: var(--caption-width);
-      padding: 16px 28px;
-      border-radius: 20px;
-      background: rgba(15, 23, 42, 0.86);
+      padding: 18px 30px;
+      border-radius: 22px;
+      background: rgba(8, 15, 30, 0.88);
+      border: 2px solid rgba(255, 255, 255, 0.10);
       color: #FFFFFF;
-      font-family: 'Montserrat', sans-serif;
       font-weight: 700;
-      line-height: 1.15;
+      line-height: 1.18;
       text-align: center;
       overflow-wrap: anywhere;
+      opacity: 0;
       text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
     }
+    .word {
+      display: inline-block;
+      color: #FFFFFF;
+      transform-origin: center bottom;
+      will-change: transform, color;
+    }
+    #root[data-style="kinetic_dark"] .caption {
+      background: rgba(15, 23, 42, 0.76);
+      border-color: rgba(148, 163, 184, 0.28);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
   </style>
-  <div id="root" data-composition-id="captions" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__">
+  <div id="root" data-composition-id="captions" data-width="__HF_WIDTH__" data-height="__HF_HEIGHT__" data-style="__HF_STYLE__">
 __HF_GROUPS__
   </div>
   <script>

@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.core.ffmpeg import loudness_json, probe_json, run_ffmpeg
+from app.core.ffmpeg import loudness_json, probe_json, run_ffmpeg, run_ffmpeg_raw
 
 _BLACK_RE = re.compile(
     r"black_start:\s*([0-9.]+)\s+black_end:\s*([0-9.]+)\s+black_duration:\s*([0-9.]+)"
@@ -52,11 +52,28 @@ class StreamProbe:
 
 
 @dataclass(frozen=True, slots=True)
+class GlitchFrame:
+    index: int
+    seconds: float
+    kind: str
+    score: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index": self.index,
+            "seconds": round(self.seconds, 3),
+            "kind": self.kind,
+            "score": round(self.score, 3),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class DefectProbe:
     black_durations: tuple[float, ...]
     freeze_durations: tuple[float, ...]
     integrated_lufs: float | None
     true_peak_db: float | None
+    glitch_frames: tuple[GlitchFrame, ...] = ()
 
     @property
     def max_black_seconds(self) -> float:
@@ -72,6 +89,7 @@ class DefectProbe:
             "freeze_durations": [round(value, 3) for value in self.freeze_durations],
             "integrated_lufs": self.integrated_lufs,
             "true_peak_db": self.true_peak_db,
+            "glitch_frames": [frame.to_dict() for frame in self.glitch_frames],
         }
 
 
@@ -202,6 +220,67 @@ def detect_visual_defects(
     return blacks, freezes
 
 
+def detect_glitch_frames(
+    path: Path,
+    *,
+    fps: float | None = None,
+    width: int = 54,
+    height: int = 96,
+) -> tuple[GlitchFrame, ...]:
+    """Detect 1-frame black flashes and 1-frame visual spikes at low resolution.
+
+    A spike at frame i has ``m = min(d(i, i-1), d(i, i+1)) > 3`` and
+    ``m > 1.6 * d(i-1, i+1)``, i.e. frame i deviates strongly from *both*
+    neighbours while the neighbours resemble each other.
+    """
+    import numpy as np
+
+    raw = run_ffmpeg_raw(
+        [
+            "-i", str(path),
+            "-an",
+            "-vf", f"scale={width}:{height}:flags=area",
+            "-f", "rawvideo",
+            "-pix_fmt", "rgb24",
+            "pipe:1",
+        ],
+        timeout=900,
+    )
+    frame_size = width * height * 3
+    count = len(raw) // frame_size
+    if count < 3:
+        return ()
+    frames = np.frombuffer(raw[: count * frame_size], dtype=np.uint8).reshape(
+        count, height, width, 3
+    ).astype(np.float32)
+    means = frames.mean(axis=(1, 2, 3))
+    rate = fps or _video_fps(path)
+    results: list[GlitchFrame] = []
+    for index in range(count):
+        if means[index] < 8.0:
+            results.append(GlitchFrame(index, index / rate, "black_flash", float(means[index])))
+        if 0 < index < count - 1:
+            d_prev = float(np.abs(frames[index] - frames[index - 1]).mean())
+            d_next = float(np.abs(frames[index] - frames[index + 1]).mean())
+            d_skip = float(np.abs(frames[index - 1] - frames[index + 1]).mean())
+            m = min(d_prev, d_next)
+            if m > 3.0 and m > 1.6 * d_skip:
+                results.append(GlitchFrame(index, index / rate, "visual_spike", m))
+    return tuple(results)
+
+
+def _video_fps(path: Path) -> float:
+    payload = probe_json(path)
+    streams = payload.get("streams") or []
+    video = next((s for s in streams if isinstance(s, dict) and s.get("codec_type") == "video"), {})
+    raw = str(video.get("avg_frame_rate") or video.get("r_frame_rate") or "30/1")
+    if "/" in raw:
+        num, _, den = raw.partition("/")
+        denom = _float(den, 1.0)
+        return _float(num, 30.0) / denom if denom else 30.0
+    return _float(raw, 30.0) or 30.0
+
+
 def measure_loudness(path: Path) -> dict[str, float]:
     """Integrated LUFS and true peak (dBTP) from ffmpeg's ``ebur128`` summary."""
     return loudness_json(path)
@@ -222,6 +301,7 @@ def analyze_video(
         total_seconds=streams.video_duration_seconds,
     )
     loudness = measure_loudness(path)
+    glitches = detect_glitch_frames(path)
     return ArtifactAnalysis(
         streams=streams,
         defects=DefectProbe(
@@ -229,6 +309,7 @@ def analyze_video(
             freeze_durations=freezes,
             integrated_lufs=loudness.get("integrated_lufs"),
             true_peak_db=loudness.get("true_peak_db"),
+            glitch_frames=glitches,
         ),
     )
 
@@ -236,8 +317,10 @@ def analyze_video(
 __all__ = [
     "ArtifactAnalysis",
     "DefectProbe",
+    "GlitchFrame",
     "StreamProbe",
     "analyze_video",
+    "detect_glitch_frames",
     "detect_visual_defects",
     "measure_loudness",
     "parse_black_spans",

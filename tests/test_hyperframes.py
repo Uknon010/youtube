@@ -193,7 +193,10 @@ def test_build_project_writes_valid_hyperframes_files(config, tmp_path: Path) ->
 
     captions = (project.directory / "compositions" / "captions.html").read_text(encoding="utf-8")
     assert 'data-track-index="0"' in captions
-    assert "Caption line 1" in captions and "Caption line 2" in captions
+    assert 'class="word"' in captions and 'id="cap-01-text-w00">Caption<' in captions
+    assert 'id="cap-02-text-w00">Caption<' in captions
+    assert "opacity: 0" in captions
+    assert 'tl.set(\'#cap-01-text\', {opacity:0}' in captions
     assert "__HF_" not in captions
     assert project.manifest_path.is_file()
 

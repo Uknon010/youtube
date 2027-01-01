@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from app.core.config import Config
@@ -12,6 +13,7 @@ from app.core.providers.base import (
     EditRequest,
     MusicProvider,
     MusicRequest,
+    SfxEvent,
     VideoEditor,
 )
 from app.core.providers.registry import get_typed
@@ -91,6 +93,7 @@ class EditingService:
             crf=self.config.media.crf,
             burn_captions=Path(captions.srt_path) if (burn_captions and captions) else None,
             passthrough_video=Path(passthrough.path) if passthrough is not None else None,
+            sfx_events=_sfx_events_for(storyboard, self.config),
             extra={"keep_edit_intermediates": self.config.media.keep_edit_intermediates},
         )
         result = self.editor.render(request)
@@ -145,10 +148,39 @@ class EditingService:
         )
 
 
+def _sfx_events_for(storyboard: Storyboard, config: Config) -> tuple[SfxEvent, ...]:
+    """Resolve ``Shot.sfx_cue`` against the optional local SFX library directory."""
+    raw_dir = config.media.sfx_library_dir or os.environ.get("YAF_SFX_LIBRARY_DIR", "")
+    if not raw_dir:
+        return ()
+    directory = Path(raw_dir).expanduser()
+    if not directory.is_dir():
+        return ()
+    events: list[SfxEvent] = []
+    for shot in storyboard.shots:
+        cue = shot.sfx_cue.strip()
+        if not cue:
+            continue
+        direct = Path(cue)
+        if direct.suffix and direct.is_file():
+            chosen: Path | None = direct
+        else:
+            stem = direct.stem
+            extensions = (".wav", ".mp3", ".ogg", ".flac", direct.suffix)
+            chosen = next(
+                (directory / f"{stem}{ext}" for ext in extensions if (directory / f"{stem}{ext}").is_file()),
+                None,
+            )
+        if chosen is None:
+            continue
+        events.append(SfxEvent(path=chosen, at_seconds=shot.start_seconds, gain_db=0.0))
+    return tuple(events)
+
+
 def build_editing_service(config: Config) -> EditingService:
     editor = get_typed(Capability.EDITOR, config.providers.editor, VideoEditor)
     music = get_typed(Capability.MUSIC, config.providers.music, MusicProvider)
     return EditingService(editor=editor, music=music, config=config)
 
 
-__all__ = ["EditingService", "build_editing_service"]
+__all__ = ["EditingService", "_sfx_events_for", "build_editing_service"]

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.enums import Capability, SourceLicense
@@ -35,6 +36,8 @@ from app.core.providers.base import (
     EditRequest,
     EditResult,
     EditorCapability,
+    OverlaySpec,
+    SfxEvent,
     TimelineItem,
     VideoEditor,
 )
@@ -237,14 +240,15 @@ class FFmpegEditor(VideoEditor):
         return target
 
     def _mix_audio(self, request: EditRequest, work: Path) -> Path:
-        """Loudness-normalised narration plus music bed, or silence."""
+        """Loudness-normalised narration plus music bed and timed SFX, or silence."""
         target = work / "audio.wav"
         narration = Path(request.narration_path) if request.narration_path else None
         music = Path(request.music_path) if request.music_path else None
         narration_ok = narration is not None and narration.exists()
         music_ok = music is not None and music.exists()
+        sfx_events = tuple(event for event in request.sfx_events if event.path.is_file())
 
-        if not narration_ok and not music_ok:
+        if not narration_ok and not music_ok and not sfx_events:
             run_ffmpeg(
                 [
                     "-f", "lavfi",
@@ -290,6 +294,10 @@ class FFmpegEditor(VideoEditor):
             filters.append(f"[{stream_index}:a]volume={request.music_gain_db}dB[nm]")
             labels.append("[nm]")
             stream_index += 1
+        sfx_inputs, sfx_filters, sfx_labels = _sfx_filtergraph(sfx_events, stream_index)
+        inputs += sfx_inputs
+        filters += sfx_filters
+        labels += sfx_labels
 
         if len(labels) == 1:
             filters.append(
@@ -297,8 +305,8 @@ class FFmpegEditor(VideoEditor):
             )
         else:
             filters.append(
-                f"{labels[0]}{labels[1]}"
-                "amix=inputs=2:duration=first:normalize=0,"
+                f"{''.join(labels)}"
+                f"amix=inputs={len(labels)}:duration=first:normalize=0,"
                 "aformat=sample_fmts=s16:sample_rates=44100:channel_layouts=stereo[out]"
             )
 
@@ -311,6 +319,8 @@ class FFmpegEditor(VideoEditor):
         ]
         if narration_track is not None:
             args += ["-t", f"{self._probe_duration(narration_track):.3f}"]
+        elif sfx_events:
+            args += ["-t", f"{min(60.0, max(event.at_seconds + 1.0 for event in sfx_events)):.3f}"]
         else:
             args += ["-t", "60"]
         args += [str(target)]
@@ -332,29 +342,41 @@ class FFmpegEditor(VideoEditor):
     ) -> Path:
         final = Path(request.output_path)
         final.parent.mkdir(parents=True, exist_ok=True)
+        overlays = tuple(overlay for overlay in request.overlays if overlay.path.is_file())
+        overlay_inputs, overlay_filters, video_label = _overlay_filtergraph(
+            overlays,
+            base_label="[0:v]" if overlays else "0:v:0",
+        )
+        filter_parts = [overlay_filters] if overlay_filters else []
         args = [
             "-i", str(silent_video),
             "-i", str(audio),
-            "-map", "0:v:0",
-            "-map", "1:a:0",
+            *overlay_inputs,
         ]
         burn_applied = False
         if request.burn_captions is not None and request.burn_captions.exists():
             if self._supports_subtitles():
                 style = (
-                    "FontName=DejaVu Sans,Fontsize=16,PrimaryColour=&H00FFFFFF,"
+                    "FontName=Montserrat,Fontsize=16,PrimaryColour=&H00FFFFFF,"
                     "OutlineColour=&H00000000,BorderStyle=1,Outline=2,Alignment=2,MarginV=60"
                 )
-                args += [
-                    "-vf",
-                    f"subtitles={escape_filter_text(str(request.burn_captions))}:force_style='{style}'",
-                ]
+                subtitles = (
+                    f"subtitles={escape_filter_text(str(request.burn_captions))}:force_style='{style}'"
+                )
+                if filter_parts:
+                    filter_parts.append(f"{video_label}{subtitles}[vsub]")
+                    video_label = "[vsub]"
+                else:
+                    args += ["-vf", subtitles]
                 burn_applied = True
             else:
                 _logger.warning(
                     "ffmpeg lacks the subtitles filter; shipping captions as a separate .srt",
                 )
-        if copy_video and not burn_applied:
+        if filter_parts:
+            args += ["-filter_complex", ";".join(filter_parts)]
+        args += ["-map", video_label, "-map", "1:a:0"]
+        if copy_video and not burn_applied and not overlays:
             args += ["-c:v", "copy"]
         else:
             args += [
@@ -488,6 +510,62 @@ class MockEditor(VideoEditor):
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
+def _sfx_filtergraph(
+    events: Sequence[SfxEvent],
+    first_input_index: int,
+) -> tuple[list[str], list[str], list[str]]:
+    """Build FFmpeg inputs, filter chains and labels for timed SFX cues."""
+    inputs: list[str] = []
+    filters: list[str] = []
+    labels: list[str] = []
+    for index, event in enumerate(events):
+        input_index = first_input_index + index
+        delay_ms = max(0, int(round(event.at_seconds * 1000)))
+        gain = event.gain_db
+        inputs += ["-i", str(event.path)]
+        filters.append(
+            f"[{input_index}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+            f"volume={gain:.2f}dB,adelay={delay_ms}:all=1[sfx{index}]"
+        )
+        labels.append(f"[sfx{index}]")
+    return inputs, filters, labels
+
+
+def _overlay_filtergraph(
+    overlays: Sequence[OverlaySpec],
+    *,
+    first_input_index: int = 2,
+    base_label: str = "[0:v]",
+) -> tuple[list[str], str, str]:
+    """Build FFmpeg inputs and the timed transparent-PNG overlay chain."""
+    if not overlays:
+        return [], "", base_label
+    inputs: list[str] = []
+    filters: list[str] = []
+    current = base_label
+    for index, overlay in enumerate(overlays):
+        input_index = first_input_index + index
+        inputs += ["-i", str(overlay.path)]
+        chain: list[str] = []
+        if overlay.scale_width and overlay.scale_width > 0:
+            chain.append(f"scale={int(overlay.scale_width)}:-1:flags=lanczos")
+        chain.append("format=rgba")
+        opacity = max(0.0, min(1.0, overlay.opacity))
+        if opacity < 1.0:
+            chain.append(f"colorchannelmixer=aa={opacity:.3f}")
+        buffered = f"[ov{index}]"
+        output = f"[vo{index}]"
+        start = max(0.0, overlay.start_seconds)
+        end = overlay.end_seconds if overlay.end_seconds > start else 86400.0
+        filters.append(f"[{input_index}:v]{','.join(chain)}{buffered}")
+        filters.append(
+            f"{current}{buffered}overlay=x={int(overlay.x)}:y={int(overlay.y)}:"
+            f"enable='between(t,{start:.3f},{end:.3f})'{output}"
+        )
+        current = output
+    return inputs, ";".join(filters), current
+
+
 def _passthrough_path(request: EditRequest) -> Path | None:
     raw = request.passthrough_video
     if raw is None and request.extra:
@@ -617,4 +695,4 @@ def build_timeline(
     return items
 
 
-__all__ = ["FFmpegEditor", "MockEditor", "build_timeline"]
+__all__ = ["FFmpegEditor", "MockEditor", "_overlay_filtergraph", "_sfx_filtergraph", "build_timeline"]

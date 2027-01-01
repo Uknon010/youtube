@@ -43,6 +43,9 @@ _MAX_BLACK_SECONDS = 0.3
 _MAX_FREEZE_SECONDS = 2.0
 _MIN_LOUDNESS_LUFS = -35.0
 _MAX_TRUE_PEAK_DBTP = 0.0
+_MIN_LOUDNESS_WARNING_LUFS = -16.0
+_MAX_LOUDNESS_WARNING_LUFS = -12.5
+_MAX_TRUE_PEAK_WARNING_DBTP = -0.5
 
 
 class QualityRunner:
@@ -179,17 +182,25 @@ class QualityRunner:
             ),
         ]
         if video.audio_mean_volume_db is not None:
-            target = self.config.quality.target_loudness_lufs
-            tolerance = self.config.quality.loudness_tolerance_lu
+            lufs = video.audio_mean_volume_db
+            peak = video.audio_peak_db
+            in_band = _MIN_LOUDNESS_WARNING_LUFS <= lufs <= _MAX_LOUDNESS_WARNING_LUFS
+            peak_ok = peak is None or peak <= _MAX_TRUE_PEAK_WARNING_DBTP
+            message = f"integrated loudness {lufs:.1f} LUFS"
+            if peak is not None:
+                message += f", true peak {peak:.1f} dBTP"
             checks.append(
                 CheckResult(
                     name="loudness_target",
-                    passed=abs(video.audio_mean_volume_db - target) <= tolerance,
+                    passed=in_band and peak_ok,
                     severity="warning",
-                    message=f"integrated loudness {video.audio_mean_volume_db:.1f} LUFS",
-                    measured=video.audio_mean_volume_db,
-                    expected=f"{target}±{tolerance}",
-                    suggestion="editor applies loudnorm=I=-14; verify the mix chain",
+                    message=message,
+                    measured=lufs,
+                    expected=(
+                        f"{_MIN_LOUDNESS_WARNING_LUFS}..{_MAX_LOUDNESS_WARNING_LUFS} LUFS, "
+                        f"true peak <= {_MAX_TRUE_PEAK_WARNING_DBTP} dBTP"
+                    ),
+                    suggestion="editor applies loudnorm=I=-14:TP=-1.5; verify the mix chain",
                 )
             )
         return checks
@@ -304,6 +315,23 @@ class QualityRunner:
                 measured=peak,
                 expected=f"<={_MAX_TRUE_PEAK_DBTP} dBTP",
                 suggestion="lower loudnorm TP target or add a limiter before encoding",
+            ),
+            CheckResult(
+                name="ffmpeg_no_glitch_frames",
+                passed=not defects.glitch_frames,
+                severity="warning",
+                message=(
+                    ""
+                    if not defects.glitch_frames
+                    else "single-frame glitches: "
+                    + ", ".join(
+                        f"#{frame.index} {frame.kind} ({frame.score:.1f})"
+                        for frame in defects.glitch_frames[:5]
+                    )
+                ),
+                measured=float(len(defects.glitch_frames)),
+                expected="0 single-frame black flashes or visual spikes",
+                suggestion="inspect qa_contact_sheet.jpg and check the scene timeline for transient renders",
             ),
         ]
 

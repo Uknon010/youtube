@@ -390,6 +390,46 @@ class TimelineItem:
 
 
 @dataclass(frozen=True, slots=True)
+class OverlaySpec:
+    """A timed transparent PNG composited onto the video stream."""
+
+    path: Path
+    x: int = 0
+    y: int = 0
+    start_seconds: float = 0.0
+    end_seconds: float = 0.0
+    opacity: float = 1.0
+    scale_width: int | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "path": str(self.path),
+            "x": self.x,
+            "y": self.y,
+            "start_seconds": self.start_seconds,
+            "end_seconds": self.end_seconds,
+            "opacity": self.opacity,
+            "scale_width": self.scale_width,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SfxEvent:
+    """A one-shot audio cue placed on the mixed narration track."""
+
+    path: Path
+    at_seconds: float = 0.0
+    gain_db: float = 0.0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "path": str(self.path),
+            "at_seconds": self.at_seconds,
+            "gain_db": self.gain_db,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class EditRequest:
     timeline: Sequence[TimelineItem]
     output_path: Path
@@ -409,6 +449,8 @@ class EditRequest:
     fade_in_seconds: float = 0.25
     fade_out_seconds: float = 0.35
     passthrough_video: Path | None = None
+    overlays: tuple[OverlaySpec, ...] = ()
+    sfx_events: tuple[SfxEvent, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
 

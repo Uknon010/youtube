@@ -220,7 +220,9 @@ def test_probe_failure_becomes_structured_blocker(config, clean_mp4: Path, monke
 
 def test_shorts_safe_zone_pass_fail_and_bounds() -> None:
     x_min, y_min, x_max, y_max = shorts_safe_bounds(1080, 1920)
-    assert (x_min, y_min, x_max, y_max) == (43.2, 134.4, 918.0, 1536.0)
+    assert x_min >= 64 and x_max <= 1080 - 172
+    assert y_min >= 140 and y_max <= 1920 - 400
+    assert (x_min, y_min, x_max, y_max) == pytest.approx((64.8, 140.16, 907.2, 1516.8))
 
     safe = caption_box("cap-1", "Local neural voices are here", font_size=56, width=1080, height=1920)
     assert validate_shorts_safe_zone([safe]).passed

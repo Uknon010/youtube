@@ -23,9 +23,10 @@ from app.core.providers.base import (
     VideoProvider,
 )
 from app.core.providers.registry import get_typed
-from app.core.types import CaptionSet, Shot, Storyboard, VideoClip, VisualAsset
+from app.core.types import CaptionSet, Narration, Shot, Storyboard, VideoClip, VisualAsset
 from app.video_generation.backends import default_specs
 from app.video_generation.compute import build_compute_backend, seed_for_shot
+from app.video_generation.hyperframes import resolve_style
 
 _logger = get_logger("video_generation.service")
 
@@ -47,6 +48,7 @@ class VideoGenerationService:
         extra.update(self.config.video_model.extra)
         if backend == "hyperframes":
             fps = max(1, self.config.media.fps)
+            extra["style"] = resolve_style(self.config.video_model.style, extra=extra)
             return VideoModelSpec(
                 model_id=self.config.video_model.checkpoint or template.model_id,
                 backend=backend,
@@ -86,6 +88,7 @@ class VideoGenerationService:
         *,
         job_id: str,
         captions: CaptionSet | None = None,
+        narration: Narration | None = None,
     ) -> tuple[VideoClip, ...]:
         """Generate a clip for every shot that requests one.
 
@@ -105,7 +108,7 @@ class VideoGenerationService:
 
         if self.provider.supports("full_storyboard"):
             return self._render_full_storyboard_clips(
-                storyboard, targets, visuals, job_id=job_id, captions=captions
+                storyboard, targets, visuals, job_id=job_id, captions=captions, narration=narration
             )
 
         by_shot = {asset.shot_id: asset for asset in visuals}
@@ -180,6 +183,7 @@ class VideoGenerationService:
         *,
         job_id: str,
         captions: CaptionSet | None = None,
+        narration: Narration | None = None,
     ) -> tuple[VideoClip, ...]:
         """Render selected shots in one full-timeline pass and keep it intact.
 
@@ -210,6 +214,11 @@ class VideoGenerationService:
         }
         if captions is not None:
             renderer_kwargs["caption_set"] = captions
+        if self.spec.extra.get("style"):
+            renderer_kwargs["style"] = self.spec.extra["style"]
+        if narration is not None:
+            renderer_kwargs["narration"] = narration
+            renderer_kwargs["word_timestamps"] = tuple(narration.word_timestamps)
         rendered: VideoClipResult = renderer(relative, visuals, **renderer_kwargs)
 
         clip = VideoClip(
@@ -243,6 +252,8 @@ class VideoGenerationService:
         output_path: Path | None = None,
         include_audio: bool = True,
         captions: CaptionSet | None = None,
+        style: str | None = None,
+        word_timestamps: tuple[tuple[float, float], ...] = (),
     ) -> VideoClipResult:
         """Render the whole storyboard to one finished MP4 with captions and audio."""
         renderer = getattr(self.provider, "render_storyboard", None)
@@ -261,6 +272,10 @@ class VideoGenerationService:
         }
         if captions is not None:
             kwargs["caption_set"] = captions
+        if style is not None or self.spec.extra.get("style"):
+            kwargs["style"] = resolve_style(style or self.spec.extra.get("style"))
+        if word_timestamps:
+            kwargs["word_timestamps"] = word_timestamps
         return renderer(storyboard, visuals, **kwargs)
 
     def ensure_ready(self) -> None:

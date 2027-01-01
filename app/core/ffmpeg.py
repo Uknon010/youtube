@@ -89,6 +89,26 @@ def run_ffmpeg(args: Sequence[str], *, timeout: int = DEFAULT_TIMEOUT) -> str:
     return _run(command, timeout=timeout, label="ffmpeg")
 
 
+def run_ffmpeg_raw(args: Sequence[str], *, timeout: int = DEFAULT_TIMEOUT) -> bytes:
+    """Run ffmpeg and return raw stdout bytes (for rawvideo pipes)."""
+    command = [require_ffmpeg(), "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
+    try:
+        completed = subprocess.run(
+            list(command),
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise FFmpegError(f"ffmpeg binary not found: {command[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise FFmpegError(f"ffmpeg timed out after {timeout}s") from exc
+    if completed.returncode != 0:
+        tail = (completed.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-12:]
+        raise FFmpegError(f"ffmpeg failed with exit code {completed.returncode}", completed.returncode, "\n".join(tail))
+    return completed.stdout or b""
+
+
 def run_ffprobe(args: Sequence[str], *, timeout: int = 120) -> str:
     command = [require_ffprobe(), "-hide_banner", "-print_format", "json", *args]
     return _run(command, timeout=timeout, label="ffprobe")
@@ -198,5 +218,6 @@ __all__ = [
     "require_ffmpeg",
     "require_ffprobe",
     "run_ffmpeg",
+    "run_ffmpeg_raw",
     "run_ffprobe",
 ]

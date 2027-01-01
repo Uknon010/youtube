@@ -36,12 +36,13 @@ from app.core.providers.base import (
     VideoProvider,
 )
 from app.core.providers.registry import register
-from app.core.types import CaptionSet, Shot, Storyboard
+from app.core.types import CaptionSet, Narration, Shot, Storyboard
 from app.video_generation.hyperframes import (
     build_manifest,
     build_project,
     find_hyperframes_binary,
     render_project,
+    resolve_style,
 )
 from app.video_generation.hyperframes import render_storyboard as render_hyperframes_storyboard
 
@@ -285,6 +286,11 @@ class HyperFramesVideoProvider(VideoProvider):
             return str(request.extra["quality"])
         return str((self.spec.extra or {}).get("quality") or "looks")
 
+    def _style(self, request: VideoClipRequest | None = None) -> str:
+        spec_extra = self.spec.extra or {}
+        request_style = request.extra.get("style") if request is not None else None
+        return resolve_style(request_style, extra=spec_extra)
+
     @staticmethod
     def _storyboard_from_request(request: VideoClipRequest) -> Storyboard:
         seconds = max(0.5, round(request.num_frames / max(request.fps, 1), 3))
@@ -343,7 +349,7 @@ class HyperFramesVideoProvider(VideoProvider):
                     f"hyperframes image conditioning not found: {conditioning}"
                 )
             visuals[storyboard.shots[0].shot_id] = conditioning
-        manifest = build_manifest(storyboard, visuals, fps=max(1, request.fps))
+        manifest = build_manifest(storyboard, visuals, fps=max(1, request.fps), style=self._style(request))
         project_dir = request.output_path.parent / f"{request.output_path.stem}-hyperframes"
         project = build_project(manifest, project_dir)
         return render_project(
@@ -367,6 +373,9 @@ class HyperFramesVideoProvider(VideoProvider):
         quality: str | None = None,
         project_dir: Path | str | None = None,
         caption_set: CaptionSet | None = None,
+        style: str | None = None,
+        word_timestamps: tuple[tuple[float, float], ...] = (),
+        narration: Narration | None = None,
     ) -> VideoClipResult:
         """Render the whole storyboard in one HyperFrames composition."""
         return render_hyperframes_storyboard(
@@ -380,6 +389,9 @@ class HyperFramesVideoProvider(VideoProvider):
             quality=quality or self._quality(),
             project_dir=project_dir,
             caption_set=caption_set,
+            style=resolve_style(style or (self.spec.extra or {}).get("style")),
+            word_timestamps=word_timestamps or None,
+            narration=narration,
         )
 
     def prepare(self, spec: VideoModelSpec) -> None:
@@ -412,6 +424,7 @@ class HyperFramesVideoProvider(VideoProvider):
             "backend": self.name,
             "model": self.spec.model_id,
             "quality": self._quality(),
+            "style": self._style(),
             "binary": str(binary) if binary else None,
             "requires_gpu": self.requires_gpu,
         }
@@ -439,7 +452,7 @@ def default_specs() -> dict[str, VideoModelSpec]:
             height=1920,
             steps=0,
             guidance_scale=0.0,
-            extra={"quality": "looks"},
+            extra={"quality": "looks", "style": "editorial_bold"},
         ),
         "ltx": VideoModelSpec(
             model_id="Lightricks/LTX-Video",

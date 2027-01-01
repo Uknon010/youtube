@@ -365,6 +365,93 @@ def test_length_agreement_gate_passes_matching(config) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# passthrough: full-storyboard videos are muxed without re-encoding
+# --------------------------------------------------------------------------- #
+@pytest.mark.ffmpeg
+def test_ffmpeg_editor_passthrough_muxes_copy_without_libx264(tmp_path: Path, monkeypatch) -> None:
+    import wave
+
+    from app.core.ffmpeg import run_ffmpeg as real_run_ffmpeg
+    from app.core.providers.base import EditRequest
+    from app.editing import ffmpeg_editor as editor_mod
+
+    source = tmp_path / "full.mp4"
+    real_run_ffmpeg(
+        [
+            "-f", "lavfi", "-i", "testsrc2=s=320x568:r=12:d=1",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+            str(source),
+        ],
+        timeout=300,
+    )
+    narration = tmp_path / "narration.wav"
+    with wave.open(str(narration), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(44100)
+        handle.writeframes(b"\x00\x40" * 44100)
+
+    calls: list[list[str]] = []
+
+    def recording(args, **kwargs):
+        calls.append([str(arg) for arg in args])
+        return real_run_ffmpeg(args, **kwargs)
+
+    monkeypatch.setattr(editor_mod, "run_ffmpeg", recording)
+    editor = editor_mod.FFmpegEditor()
+    output = tmp_path / "out.mp4"
+    result = editor.render(
+        EditRequest(
+            timeline=[],
+            output_path=output,
+            narration_path=narration,
+            width=320,
+            height=568,
+            fps=12,
+            passthrough_video=source,
+        )
+    )
+    assert result.video_path.is_file()
+    assert not any("libx264" in call for call in calls), "passthrough mux must not re-encode video"
+    mux_calls = [call for call in calls if call[-1] == str(output)]
+    assert mux_calls
+    mux = mux_calls[-1]
+    assert mux[mux.index("-c:v") + 1] == "copy"
+    assert result.command == "ffmpeg (passthrough mux)"
+
+
+def test_ffmpeg_editor_passthrough_reencodes_when_burning_captions(tmp_path: Path, monkeypatch) -> None:
+    from app.core.providers.base import EditRequest
+    from app.editing import ffmpeg_editor as editor_mod
+
+    source = tmp_path / "full.mp4"
+    source.write_bytes(b"x")
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"x")
+    captions = tmp_path / "captions.srt"
+    captions.write_text("1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8")
+    captured: dict[str, list[str]] = {}
+
+    def fake_run(args, **kwargs):
+        captured["args"] = [str(arg) for arg in args]
+        return ""
+
+    monkeypatch.setattr(editor_mod, "run_ffmpeg", fake_run)
+    monkeypatch.setattr(editor_mod.FFmpegEditor, "_supports_subtitles", staticmethod(lambda: True))
+    editor = editor_mod.FFmpegEditor()
+    request = EditRequest(
+        timeline=[],
+        output_path=tmp_path / "out.mp4",
+        burn_captions=captions,
+        passthrough_video=source,
+    )
+    editor._mux(source, audio, request, copy_video=True)  # noqa: SLF001 - testing the mux pass
+    args = captured["args"]
+    assert args[args.index("-c:v") + 1] == "libx264"
+    assert any(arg.startswith("subtitles=") for arg in args)
+
+
+# --------------------------------------------------------------------------- #
 # observability: production report reads real state, labels proxies honestly
 # --------------------------------------------------------------------------- #
 def test_report_reads_job_and_outcome_state(config, capsys) -> None:

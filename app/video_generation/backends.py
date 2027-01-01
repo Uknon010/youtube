@@ -392,8 +392,14 @@ class HyperFramesVideoProvider(VideoProvider):
         if not ffmpeg_path() or not ffprobe_path():
             return False, "hyperframes needs ffmpeg and ffprobe on PATH"
         try:
-            from app.video_generation.hyperframes import run_hyperframes
+            from app.video_generation.hyperframes import find_gsap_bundle, run_hyperframes
 
+            if find_gsap_bundle(binary) is None:
+                return (
+                    False,
+                    "hyperframes bundled GSAP not found; install the CLI or set "
+                    "YAF_HYPERFRAMES_GSAP_BUNDLE",
+                )
             version_output = run_hyperframes(["--version"], project_dir=Path.cwd(), binary=binary, timeout=30)
         except Exception as exc:  # noqa: BLE001 - health probes never raise
             return False, f"hyperframes CLI unavailable: {exc}"

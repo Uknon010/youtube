@@ -56,16 +56,20 @@ class EditingService:
 
         visuals_by_shot = {asset.shot_id: asset.path for asset in visuals}
         clips_by_shot = {clip.shot_id: clip.path for clip in clips}
-        timeline = build_timeline(
-            storyboard=storyboard,
-            visuals=visuals_by_shot,
-            clips=clips_by_shot,
-            narration=narration,
-        )
-        if not timeline:
-            from app.core.errors import StageFailedError
+        passthrough = next((clip for clip in clips if clip.full_storyboard), None)
+        if passthrough is not None:
+            timeline = []
+        else:
+            timeline = build_timeline(
+                storyboard=storyboard,
+                visuals=visuals_by_shot,
+                clips=clips_by_shot,
+                narration=narration,
+            )
+            if not timeline:
+                from app.core.errors import StageFailedError
 
-            raise StageFailedError("editing", "no renderable assets for any storyboard shot")
+                raise StageFailedError("editing", "no renderable assets for any storyboard shot")
 
         music_path: Path | None = None
         if music is not None and music.track_path:
@@ -86,6 +90,7 @@ class EditingService:
             preset=self.config.media.preset,
             crf=self.config.media.crf,
             burn_captions=Path(captions.srt_path) if (burn_captions and captions) else None,
+            passthrough_video=Path(passthrough.path) if passthrough is not None else None,
             extra={"keep_edit_intermediates": self.config.media.keep_edit_intermediates},
         )
         result = self.editor.render(request)

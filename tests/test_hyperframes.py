@@ -313,7 +313,10 @@ def test_provider_generate_builds_single_shot_manifest(config, tmp_path: Path, m
     assert result.provider == "hyperframes"
 
 
-def test_service_resolves_hyperframes_and_splits_full_render(config, tmp_path: Path, monkeypatch) -> None:
+def test_service_resolves_hyperframes_and_keeps_full_render_passthrough(
+    config, tmp_path: Path, monkeypatch
+) -> None:
+    from app.video_generation import hyperframes as hf
     from app.video_generation import service as video_service
 
     storyboard = _storyboard()
@@ -352,34 +355,92 @@ def test_service_resolves_hyperframes_and_splits_full_render(config, tmp_path: P
             height=1920,
         )
 
+    def fail_ffmpeg(*args, **kwargs):
+        raise AssertionError("full-storyboard render must not be split/re-encoded")
+
     monkeypatch.setattr(service.provider, "render_storyboard", fake_render_storyboard)
-    monkeypatch.setattr(
-        video_service,
-        "run_ffmpeg",
-        lambda args, **kwargs: Path(args[-1]).write_bytes(b"clip"),
-    )
-    monkeypatch.setattr(
-        video_service,
-        "probe_video",
-        lambda path: VideoClipResult(
-            video_path=Path(path),
-            provider="hyperframes",
-            model_id="hyperframes-code-render-v1",
-            duration_seconds=5.0,
-            fps=30,
-            width=1080,
-            height=1920,
-        ),
-    )
+    monkeypatch.setattr(hf, "run_ffmpeg", fail_ffmpeg, raising=False)
 
     clips = service.render_clips(storyboard, visuals, job_id="job_hf_unit")
-    assert len(clips) == 2
-    assert [clip.shot_id for clip in clips] == ["shot-01", "shot-02"]
+    assert len(clips) == 1
+    clip = clips[0]
+    assert clip.full_storyboard is True
+    assert clip.path == str(captured["kwargs"]["output_path"])
+    assert clip.duration_seconds == 15.0
     assert captured["storyboard"].total_seconds == 15.0
     assert captured["kwargs"]["fps"] == 30
     assert captured["visuals"] == visuals
     index = cfg.paths.sub("clips", "job_hf_unit", "index.json")
-    assert json.loads(index.read_text())[0]["provider"] == "hyperframes"
+    payload = json.loads(index.read_text())
+    assert len(payload) == 1 and payload[0]["provider"] == "hyperframes"
+    assert payload[0]["full_storyboard"] is True
+    assert not (cfg.paths.sub("clips", "job_hf_unit", "") / "shot-01.mp4").exists()
+
+
+def test_build_project_fails_fast_without_local_gsap(config, tmp_path: Path, monkeypatch) -> None:
+    from app.core.errors import ProviderError
+    from app.video_generation import hyperframes as hf
+
+    storyboard = _storyboard(shots=1)
+    manifest = hf.build_manifest(storyboard, _visual(storyboard, tmp_path))
+    monkeypatch.setattr(hf, "find_gsap_bundle", lambda binary=None: None)
+    with pytest.raises(ProviderError, match="GSAP"):
+        hf.build_project(manifest, tmp_path / "project")
+    assert "cdn.jsdelivr.net" not in (
+        hf.TEMPLATES_DIR / "shorts_9x16.html"
+    ).read_text(encoding="utf-8")
+
+
+def test_editing_service_passes_full_storyboard_video_through(config, tmp_path: Path) -> None:
+    from app.core.errors import StageFailedError
+    from app.core.providers.base import EditRequest, MusicProvider, VideoEditor
+    from app.core.types import Narration, VideoClip
+    from app.editing.service import EditingService
+
+    full_video = tmp_path / "full.mp4"
+    full_video.write_bytes(b"rendered")
+    captured: dict[str, Any] = {}
+
+    class Recorder(VideoEditor):
+        name = "recorder"
+
+        def render(self, request: EditRequest):
+            captured["request"] = request
+            raise StageFailedError("editing", "intentional")
+
+        def probe(self, path: Path):
+            raise NotImplementedError
+
+    class NullMusic(MusicProvider):
+        name = "null"
+
+        def fetch(self, request):
+            raise NotImplementedError
+
+    config.pipeline.enable_music = False
+    clip = VideoClip(
+        shot_id="full-storyboard",
+        path=str(full_video),
+        duration_seconds=15.0,
+        fps=30,
+        width=1080,
+        height=1920,
+        provider="hyperframes",
+        full_storyboard=True,
+    )
+    narration = Narration(audio_path=str(tmp_path / "narration.wav"), duration_seconds=15.0)
+    service = EditingService(Recorder(), NullMusic(), config)
+    with pytest.raises(StageFailedError):
+        service.render(
+            job_id="job_hf_passthrough",
+            storyboard=_storyboard(),
+            visuals=(),
+            clips=(clip,),
+            narration=narration,
+        )
+    request = captured["request"]
+    assert request.passthrough_video == full_video
+    assert list(request.timeline) == []
 
 
 def test_probe_video_handles_na_ffprobe_fields(tmp_path: Path, monkeypatch) -> None:

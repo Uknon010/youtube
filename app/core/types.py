@@ -311,6 +311,7 @@ class VideoClip(FrozenModel):
     prompt: str = ""
     seed: int | None = None
     license: SourceLicense = SourceLicense.GENERATED
+    full_storyboard: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return self.model_dump(mode="json")

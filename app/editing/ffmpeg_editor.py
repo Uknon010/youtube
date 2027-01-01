@@ -75,13 +75,25 @@ class FFmpegEditor(VideoEditor):
     def render(self, request: EditRequest) -> EditResult:
         ffmpeg_version = _ffmpeg_version()
         with _workspace(self._workdir or Path(request.output_path).parent, request) as work:
-            segments: list[Path] = []
-            for index, item in enumerate(request.timeline):
-                segments.append(self._render_segment(item, request, work, index))
+            passthrough = _passthrough_path(request)
+            if passthrough is not None and not passthrough.is_file():
+                raise FFmpegError(f"passthrough video not found: {passthrough}")
 
-            silent_video = self._concatenate(segments, request, work)
+            segments: list[Path] = []
+            if passthrough is not None:
+                silent_video = passthrough
+            else:
+                for index, item in enumerate(request.timeline):
+                    segments.append(self._render_segment(item, request, work, index))
+                silent_video = self._concatenate(segments, request, work)
+
             mixed_audio = self._mix_audio(request, work)
-            final = self._mux(silent_video, mixed_audio, request)
+            final = self._mux(
+                silent_video,
+                mixed_audio,
+                request,
+                copy_video=passthrough is not None,
+            )
 
             thumbnail: Path | None = None
             if EditorCapability.THUMBNAIL_EXTRACT.value in self.capabilities:
@@ -93,6 +105,7 @@ class FFmpegEditor(VideoEditor):
                 extra={
                     "output": str(final),
                     "segments": len(segments),
+                    "passthrough": passthrough is not None,
                     "seconds": info.duration_seconds,
                     "size": f"{info.width}x{info.height}",
                     "has_audio": info.has_audio,
@@ -104,7 +117,7 @@ class FFmpegEditor(VideoEditor):
                 provider=self.name,
                 thumbnail_path=thumbnail,
                 ffmpeg_version=ffmpeg_version,
-                command="ffmpeg (multi-pass)",
+                command="ffmpeg (passthrough mux)" if passthrough is not None else "ffmpeg (multi-pass)",
             )
 
     def probe(self, path: Path) -> MediaInfo:
@@ -309,7 +322,14 @@ class FFmpegEditor(VideoEditor):
         payload = probe_json(path)
         return float(payload.get("format", {}).get("duration", 0.0)) or 1.0
 
-    def _mux(self, silent_video: Path, audio: Path, request: EditRequest) -> Path:
+    def _mux(
+        self,
+        silent_video: Path,
+        audio: Path,
+        request: EditRequest,
+        *,
+        copy_video: bool = False,
+    ) -> Path:
         final = Path(request.output_path)
         final.parent.mkdir(parents=True, exist_ok=True)
         args = [
@@ -318,6 +338,7 @@ class FFmpegEditor(VideoEditor):
             "-map", "0:v:0",
             "-map", "1:a:0",
         ]
+        burn_applied = False
         if request.burn_captions is not None and request.burn_captions.exists():
             if self._supports_subtitles():
                 style = (
@@ -328,15 +349,21 @@ class FFmpegEditor(VideoEditor):
                     "-vf",
                     f"subtitles={escape_filter_text(str(request.burn_captions))}:force_style='{style}'",
                 ]
+                burn_applied = True
             else:
                 _logger.warning(
                     "ffmpeg lacks the subtitles filter; shipping captions as a separate .srt",
                 )
+        if copy_video and not burn_applied:
+            args += ["-c:v", "copy"]
+        else:
+            args += [
+                "-c:v", request.video_codec,
+                "-preset", request.preset,
+                "-crf", str(request.crf),
+                "-pix_fmt", "yuv420p",
+            ]
         args += [
-            "-c:v", request.video_codec,
-            "-preset", request.preset,
-            "-crf", str(request.crf),
-            "-pix_fmt", "yuv420p",
             "-c:a", request.audio_codec,
             "-b:a", "192k",
             "-ar", "44100",
@@ -461,6 +488,13 @@ class MockEditor(VideoEditor):
 # --------------------------------------------------------------------------- #
 # helpers
 # --------------------------------------------------------------------------- #
+def _passthrough_path(request: EditRequest) -> Path | None:
+    raw = request.passthrough_video
+    if raw is None and request.extra:
+        raw = request.extra.get("passthrough_video")
+    return Path(str(raw)) if raw else None
+
+
 def _ffmpeg_version() -> str:
     import subprocess
 

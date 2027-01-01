@@ -212,6 +212,7 @@ def test_worker_handoff_then_resume_completes_pipeline(config) -> None:
 
     config.pipeline.enable_video_generation = True
     config.providers.video = "mock"
+    config.quality.fail_on_blocker = False
     store = JobStore(config.paths.jobs_db)
     job_id = new_id("wkfull")
     store.create_job(job_id, "short", "remote worker full cycle")

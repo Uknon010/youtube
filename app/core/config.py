@@ -187,7 +187,7 @@ def profile_names() -> tuple[str, ...]:
 
 @dataclass(slots=True)
 class QualitySection:
-    fail_on_blocker: bool = False
+    fail_on_blocker: bool = True
     min_acceptable_score: float = 0.6
     max_silence_ratio: float = 0.35
     min_caption_cps: float = 8.0

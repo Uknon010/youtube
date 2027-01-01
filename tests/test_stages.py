@@ -375,6 +375,7 @@ def test_quality_runner_passes_good_render(config, tmp_path: Path) -> None:
         thumbnail=Thumbnail(path=str(thumb_file), headline="AI VIDEO"),
         metadata=VideoMetadata(title="a solid title here", description="description with enough words", tags=("a", "b", "c")),
         editor_provider="ffmpeg",
+        deep_probe=False,
     )
     assert report.passed, [c.name for c in report.blockers]
     assert report.score >= 0.9

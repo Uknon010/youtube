@@ -408,6 +408,7 @@ class EditRequest:
     thumbnail_at_seconds: float = 1.0
     fade_in_seconds: float = 0.25
     fade_out_seconds: float = 0.35
+    passthrough_video: Path | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 

@@ -32,9 +32,9 @@ from app.quality.safe_zone import SafeZoneBox, caption_box, portrait_layout
 _logger = get_logger("video_generation.hyperframes")
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
-CDN_GSAP = "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"
 MINIMUM_NODE = (22, 19, 0)
 BINARY_ENV_VARS = ("YAF_HYPERFRAMES_BINARY", "HYPERFRAMES_BINARY")
+GSAP_ENV_VARS = ("YAF_HYPERFRAMES_GSAP_BUNDLE", "HYPERFRAMES_GSAP_BUNDLE")
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +230,16 @@ def find_hyperframes_binary() -> Path | None:
 
 def find_gsap_bundle(binary: Path | None = None) -> Path | None:
     """Find the GSAP bundle shipped with the installed HyperFrames CLI."""
+    for env_var in GSAP_ENV_VARS:
+        explicit = os.environ.get(env_var, "").strip()
+        if explicit:
+            candidate = Path(explicit).expanduser()
+            if candidate.is_file():
+                return candidate
+            raise ProviderError(
+                "hyperframes",
+                f"{env_var} points to a missing GSAP bundle: {candidate}",
+            )
     cli = binary or find_hyperframes_binary()
     roots: list[Path] = []
     if cli is not None:
@@ -603,19 +613,21 @@ def _render_captions(manifest: HyperFramesManifest) -> str:
 
 def build_project(manifest: HyperFramesManifest, project_dir: Path) -> HyperFramesProject:
     """Materialise a self-contained HyperFrames project on disk."""
+    gsap = find_gsap_bundle()
+    if gsap is None:
+        raise ProviderError(
+            "hyperframes",
+            "bundled GSAP not found; refusing to fall back to a CDN. Install the "
+            "HyperFrames CLI (which ships gsap.min.js) or set "
+            "YAF_HYPERFRAMES_GSAP_BUNDLE to a local gsap.min.js file.",
+        )
     project_dir = Path(project_dir)
     assets_dir = project_dir / "assets"
     compositions_dir = project_dir / "compositions"
     assets_dir.mkdir(parents=True, exist_ok=True)
     compositions_dir.mkdir(parents=True, exist_ok=True)
-
-    gsap = find_gsap_bundle()
-    if gsap is not None:
-        shutil.copy2(gsap, assets_dir / "gsap.min.js")
-        gsap_src = "assets/gsap.min.js"
-    else:
-        gsap_src = CDN_GSAP
-        _logger.warning("bundled GSAP not found; using CDN script", extra={"url": gsap_src})
+    shutil.copy2(gsap, assets_dir / "gsap.min.js")
+    gsap_src = "assets/gsap.min.js"
 
     audio_by_id: dict[str, str] = {}
     for track in manifest.audio:
@@ -870,7 +882,7 @@ def render_storyboard(
 __all__ = [
     "AudioSpec",
     "CaptionSpec",
-    "CDN_GSAP",
+    "GSAP_ENV_VARS",
     "HyperFramesManifest",
     "HyperFramesProject",
     "SceneSpec",

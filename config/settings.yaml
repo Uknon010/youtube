@@ -60,7 +60,7 @@ media:
   music_gain_db: -20.0
 
 quality:
-  fail_on_blocker: false
+  fail_on_blocker: true
   min_acceptable_score: 0.6
   max_silence_ratio: 0.35
   min_caption_cps: 8.0

@@ -20,6 +20,7 @@ def test_defaults_are_phase1_safe(project: Path) -> None:
     assert cfg.video_model.backend == "mock"
     assert cfg.video_model.download_weights is False
     assert cfg.pipeline.enable_publishing is False
+    assert cfg.quality.fail_on_blocker is True
     assert cfg.media.width == 1080 and cfg.media.height == 1920
     assert cfg.youtube.client_id == ""
 

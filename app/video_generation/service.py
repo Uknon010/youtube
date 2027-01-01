@@ -15,7 +15,6 @@ from pathlib import Path
 from app.core.config import Config
 from app.core.enums import Capability
 from app.core.errors import ProviderDisabledError, ProviderError
-from app.core.ffmpeg import run_ffmpeg
 from app.core.logging import get_logger
 from app.core.providers.base import (
     VideoClipRequest,
@@ -27,7 +26,6 @@ from app.core.providers.registry import get_typed
 from app.core.types import CaptionSet, Shot, Storyboard, VideoClip, VisualAsset
 from app.video_generation.backends import default_specs
 from app.video_generation.compute import build_compute_backend, seed_for_shot
-from app.video_generation.hyperframes import probe_video
 
 _logger = get_logger("video_generation.service")
 
@@ -183,12 +181,13 @@ class VideoGenerationService:
         job_id: str,
         captions: CaptionSet | None = None,
     ) -> tuple[VideoClip, ...]:
-        """Render selected shots in one full-timeline pass, then split into clips.
+        """Render selected shots in one full-timeline pass and keep it intact.
 
         Code-rendering backends own the exact storyboard timing, overlays and
-        kinetic captions in a single HyperFrames composition. The resulting MP4
-        is split per shot so the existing editing stage keeps full control of
-        narration, music, loudness and final encoding.
+        kinetic captions in a single HyperFrames composition. Splitting that MP4
+        per shot would re-encode it with libx264, so the editing stage consumes
+        the finished file directly as a passthrough source and only muxes audio
+        (or burns an optional subtitle overlay when explicitly requested).
         """
         renderer = getattr(self.provider, "render_storyboard", None)
         if renderer is None:
@@ -213,42 +212,26 @@ class VideoGenerationService:
             renderer_kwargs["caption_set"] = captions
         rendered: VideoClipResult = renderer(relative, visuals, **renderer_kwargs)
 
-        clips: list[VideoClip] = []
-        for shot, rel_shot in zip(targets, relative_shots, strict=True):
-            output = target_dir / f"{shot.shot_id}.mp4"
-            run_ffmpeg(
-                [
-                    "-ss", f"{rel_shot.start_seconds:.3f}",
-                    "-i", str(rendered.video_path),
-                    "-t", f"{shot.duration_seconds:.3f}",
-                    "-an",
-                    "-c:v", "libx264",
-                    "-preset", "veryfast",
-                    "-crf", "20",
-                    "-pix_fmt", "yuv420p",
-                    "-movflags", "+faststart",
-                    str(output),
-                ],
-                timeout=900,
-            )
-            info = probe_video(output)
-            clips.append(
-                VideoClip(
-                    shot_id=shot.shot_id,
-                    path=str(output),
-                    duration_seconds=info.duration_seconds,
-                    fps=info.fps,
-                    width=info.width,
-                    height=info.height,
-                    provider=rendered.provider,
-                    model=rendered.model_id,
-                    prompt=shot.visual_prompt,
-                    seed=rendered.seed,
-                )
-            )
+        clip = VideoClip(
+            shot_id="full-storyboard",
+            path=str(rendered.video_path),
+            duration_seconds=rendered.duration_seconds,
+            fps=rendered.fps,
+            width=rendered.width,
+            height=rendered.height,
+            provider=rendered.provider,
+            model=rendered.model_id,
+            prompt=storyboard.topic,
+            seed=rendered.seed,
+            full_storyboard=True,
+        )
+        clips = [clip]
         index = target_dir / "index.json"
         index.write_text(json.dumps([clip.to_dict() for clip in clips], indent=2), encoding="utf-8")
-        _logger.info("clips generated", extra={"job_id": job_id, "clips": len(clips), "provider": rendered.provider})
+        _logger.info(
+            "full-storyboard clip generated (passthrough)",
+            extra={"job_id": job_id, "clips": len(clips), "provider": rendered.provider},
+        )
         return tuple(clips)
 
     def render_storyboard(

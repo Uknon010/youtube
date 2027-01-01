@@ -2,7 +2,11 @@
 
 This is *not* a diffusion model and does not pretend to be. It renders abstract,
 original, deterministic artwork with Pillow: layered gradients, seeded geometric
-shapes and a shot-specific accent, plus a caption-safe safe area.
+shapes and a shot-specific accent. Panels are deliberately text-free
+backgrounds: typography is owned by the render templates (HyperFrames HTML,
+thumbnails), which place it inside the Shorts safe zone. Baking headline text
+into the still (previously a bottom caption band and a top badge) duplicated
+the template headline and landed inside the reserved top/bottom Shorts areas.
 
 Why it exists: the pipeline needs real 9:16 raster assets with the right
 dimensions, framing and variety to validate editing, motion, caption timing and
@@ -25,6 +29,8 @@ from app.core.providers.registry import register
 
 _logger = get_logger("visuals.mock")
 
+# Shared by the thumbnail generator (its own text rendering). Scene panels
+# themselves no longer draw text with it — see the module docstring.
 _FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -43,14 +49,14 @@ class MockImageProvider(ImageProvider):
         width, height = request.width, request.height
         seed = request.seed if request.seed is not None else stable_hash(request.prompt)
         palette = _palette_from(seed, request.style)
+        # NOTE: request.extra caption/label are intentionally NOT baked into
+        # the still (see module docstring); templates own all typography.
         image = _render_panel(
             prompt=request.prompt,
             width=width,
             height=height,
             seed=seed,
             palette=palette,
-            caption_hint=request.extra.get("caption", ""),
-            label=str(request.extra.get("label", "")),
         )
         output = Path(request.output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -101,8 +107,6 @@ def _render_panel(
     height: int,
     seed: int,
     palette: tuple[tuple[int, int, int], ...],
-    caption_hint: str = "",
-    label: str = "",
 ) -> Image.Image:
     rng = random.Random(seed)
     image = _vertical_gradient(width, height, palette[0], palette[1])
@@ -137,10 +141,6 @@ def _render_panel(
         draw.polygon(points, fill=palette[rng.randrange(2, 5)] + (rng.randrange(20, 60),))
 
     image = image.filter(ImageFilter.GaussianBlur(radius=0.6))
-    draw = ImageDraw.Draw(image, "RGBA")
-    _draw_caption_band(draw, width, height, palette, caption_hint)
-    if label:
-        _draw_badge(draw, width, height, palette, label)
     return image
 
 
@@ -156,33 +156,6 @@ def _vertical_gradient(width: int, height: int, top: tuple[int, int, int], botto
         for x in range(width):
             pixels[x, y] = (r, g, b)
     return image
-
-
-def _draw_caption_band(draw: ImageDraw.ImageDraw, width: int, height: int, palette, text: str) -> None:
-    band_top = int(height * 0.78)
-    draw.rectangle([0, band_top, width, height], fill=(8, 12, 22, 190))
-    if not text:
-        return
-    font = _load_font(max(18, width // 22))
-    draw.text(
-        (int(width * 0.08), band_top + int(height * 0.035)),
-        text[:26].upper(),
-        font=font,
-        fill=palette[4] + (235,),
-    )
-
-
-def _draw_badge(draw: ImageDraw.ImageDraw, width: int, height: int, palette, label: str) -> None:
-    font = _load_font(max(16, width // 30))
-    text = label[:18].upper()
-    box = draw.textbbox((0, 0), text, font=font)
-    pad = int(width * 0.03)
-    x0 = int(width * 0.06)
-    y0 = int(height * 0.06)
-    x1 = x0 + (box[2] - box[0]) + 2 * pad
-    y1 = y0 + (box[3] - box[1]) + pad
-    draw.rounded_rectangle([x0, y0, x1, y1], radius=pad, fill=palette[2] + (235,))
-    draw.text((x0 + pad, y0 + pad // 2), text, font=font, fill=(12, 16, 28, 255))
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:

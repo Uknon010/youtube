@@ -39,6 +39,9 @@
     .word {
       display: inline-block;
       color: #FFFFFF;
+      /* Guaranteed gutter so the highlight scale-pop can never swallow the
+         inter-word space and fuse neighbouring words together. */
+      margin: 0 0.05em;
       transform-origin: center bottom;
       will-change: transform, color;
     }

@@ -642,14 +642,16 @@ def _scene_animation(scene: SceneSpec, style: str = DEFAULT_STYLE) -> str:
                 f"{{x:-36, y:-24, opacity:0.34, duration:{seconds}, ease:'none', immediateRender:false}}, 0);",
                 f"    tl.fromTo('#{cid}-glow', {{x:0, y:0, scale:0.92, opacity:0.16}}, "
                 f"{{x:60, y:-40, scale:1.14, opacity:0.30, duration:{seconds}, ease:'none', immediateRender:false}}, 0);",
-                f"    tl.fromTo('#{cid}-card', {{opacity:0, y:30, scale:0.97}}, "
-                f"{{opacity:1, y:0, scale:1, duration:{min(0.55, seconds / 3):.3f}, "
+                # Text must be visible on frame 1: animate transforms only, never
+                # from opacity 0 (a delayed fade-from-0 blinks out mid-entrance).
+                f"    tl.fromTo('#{cid}-card', {{y:26, scale:0.97}}, "
+                f"{{y:0, scale:1, duration:{min(0.55, seconds / 3):.3f}, "
                 f"ease:'power3.out', immediateRender:false}}, 0);",
-                f"    tl.fromTo('#{cid}-eyebrow', {{opacity:0, x:-18}}, "
-                f"{{opacity:1, x:0, duration:{min(0.32, seconds / 4):.3f}, "
+                f"    tl.fromTo('#{cid}-eyebrow', {{x:-16}}, "
+                f"{{x:0, duration:{min(0.32, seconds / 4):.3f}, "
                 f"ease:'power2.out', immediateRender:false}}, 0.08);",
-                f"    tl.fromTo('#{cid}-headline', {{opacity:0, y:22}}, "
-                f"{{opacity:1, y:0, duration:{min(0.42, seconds / 3):.3f}, "
+                f"    tl.fromTo('#{cid}-headline', {{y:20}}, "
+                f"{{y:0, duration:{min(0.42, seconds / 3):.3f}, "
                 f"ease:'power3.out', immediateRender:false}}, 0.20);",
                 f"    tl.fromTo('#{cid}-accent', {{scaleX:0.05, transformOrigin:'left center'}}, "
                 f"{{scaleX:1, duration:{min(0.48, seconds / 3):.3f}, "
@@ -661,12 +663,14 @@ def _scene_animation(scene: SceneSpec, style: str = DEFAULT_STYLE) -> str:
         return "\n".join(lines)
 
     accent_start = "{scaleX:0.1, transformOrigin:'left center'}"
+    # No opacity-0 entrances: the headline must read on frame 1 (Shorts hook),
+    # so the content settles in with transform-only motion.
     if beat == "hook":
-        content_start, content_end = "{opacity:0, scale:0.86, y:28}", "opacity:1, scale:1, y:0"
+        content_start, content_end = "{scale:0.92, y:20}", "scale:1, y:0"
     elif beat == "core":
-        content_start, content_end = "{opacity:0, x:-36}", "opacity:1, x:0"
+        content_start, content_end = "{x:-28}", "x:0"
     else:
-        content_start, content_end = "{opacity:0, scale:0.92, y:24}", "opacity:1, scale:1, y:0"
+        content_start, content_end = "{scale:0.95, y:18}", "scale:1, y:0"
     lines.extend(
         [
             f"    tl.fromTo('#{cid}-accent', {accent_start}, "
@@ -674,8 +678,8 @@ def _scene_animation(scene: SceneSpec, style: str = DEFAULT_STYLE) -> str:
             f"    tl.fromTo('#{cid}-content', {content_start}, "
             f"{{{content_end}, duration:{min(0.5, seconds / 3):.3f}, "
             f"ease:'power3.out', immediateRender:false}}, 0);",
-            f"    tl.fromTo('#{cid}-eyebrow', {{opacity:0, y:10}}, "
-            f"{{opacity:1, y:0, duration:{min(0.3, seconds / 4):.3f}, "
+            f"    tl.fromTo('#{cid}-eyebrow', {{y:8}}, "
+            f"{{y:0, duration:{min(0.3, seconds / 4):.3f}, "
             f"ease:'power2.out', immediateRender:false}}, 0.06);",
         ]
     )
@@ -751,7 +755,9 @@ def _render_captions(manifest: HyperFramesManifest) -> str:
             f"    </div>"
         )
         end = round(caption.start_seconds + caption.duration_seconds, 3)
-        fade_in = min(0.25, caption.duration_seconds / 3)
+        # Short fades only: a 0.25s fade-in washes the caption out while the
+        # first word highlight (exact Kokoro timing) is already firing.
+        fade_in = min(0.08, caption.duration_seconds / 4)
         animation.append(
             f"    tl.fromTo('#{text_id}', {{opacity:0, y:16}}, "
             f"{{opacity:1, y:0, duration:{fade_in:.3f}, ease:'power2.out', immediateRender:false}}, "
@@ -762,9 +768,11 @@ def _render_captions(manifest: HyperFramesManifest) -> str:
             active_start = round(max(caption.start_seconds, word_start), 3)
             active_end = round(min(end, max(word_start + 0.04, word_end)), 3)
             pop = round(min(0.16, max(0.04, (active_end - active_start) / 2)), 3)
+            # Scale stays small (1.06): 1.14 expanded the word over both
+            # neighbouring spaces, rendering "Thinkvoicescost" as one blob.
             animation.append(
                 f"    tl.fromTo('#{wid}', {{color:'#FFFFFF', scale:1}}, "
-                f"{{color:'{accent}', scale:1.14, duration:{pop:.3f}, ease:'power2.out', immediateRender:false}}, "
+                f"{{color:'{accent}', scale:1.06, duration:{pop:.3f}, ease:'power2.out', immediateRender:false}}, "
                 f"{active_start});"
             )
             release = round(max(active_start + pop, active_end - pop), 3)
@@ -772,9 +780,9 @@ def _render_captions(manifest: HyperFramesManifest) -> str:
                 f"    tl.to('#{wid}', {{color:'#FFFFFF', scale:1, duration:{pop:.3f}, ease:'power2.in'}}, {release});"
             )
         if caption.duration_seconds > 0.45:
-            fade_out_start = round(end - 0.16, 3)
+            fade_out_start = round(end - 0.08, 3)
             animation.append(
-                f"    tl.to('#{text_id}', {{opacity:0, duration:0.16, ease:'power2.in'}}, {fade_out_start});"
+                f"    tl.to('#{text_id}', {{opacity:0, duration:0.08, ease:'power2.in'}}, {fade_out_start});"
             )
         animation.append(f"    tl.set('#{text_id}', {{opacity:0}}, {end});")
     replacements = {

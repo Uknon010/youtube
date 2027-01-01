@@ -202,6 +202,54 @@ def test_contact_sheet_creation(tmp_path: Path) -> None:
         assert img.width >= 270 * 3 and img.height >= 480
 
 
+def test_frame1_headline_visible_no_opacity0_entrances() -> None:
+    # QA regression: entrances from opacity 0 left the hook invisible on
+    # frame 1 (editorial) and blinked out mid-entrance (kinetic_dark, whose
+    # delayed headline tween briefly showed the natural state, then hid it).
+    # Text tweens must animate transforms only.
+    for style in ("editorial_bold", "kinetic_dark"):
+        manifest = build_manifest(_storyboard(), style=style)
+        for scene in manifest.scenes:
+            html = _render_scene(scene, manifest)
+            for line in html.splitlines():
+                if "tl.fromTo" in line and any(
+                    tag in line for tag in ("-headline", "-content", "-card", "-eyebrow")
+                ):
+                    assert "opacity:0" not in line, f"{style} text tween hides text: {line.strip()}"
+            assert "opacity:0, y:22" not in html and "opacity:0, scale:0.86" not in html
+
+
+def test_caption_word_pop_does_not_swallow_spaces() -> None:
+    # QA regression: scale 1.14 fused the highlighted word with its neighbours
+    # ("Thinkvoicescost"). The pop must stay small; CSS adds a word gutter.
+    manifest = build_manifest(_storyboard(), style="editorial_bold")
+    html = _render_captions(manifest)
+    assert "scale:1.06" in html
+    assert "scale:1.14" not in html
+    assert "margin: 0 0.05em" in html
+
+
+def test_mock_visuals_are_text_free_backgrounds(tmp_path: Path) -> None:
+    # QA regression: mock stills baked a DejaVu headline band into the bottom
+    # Shorts reserve (and a badge into the top reserve), duplicating the HTML
+    # template headline. Caption/label extras must not change the pixels.
+    from app.core.providers.base import ImageRequest
+    from app.visuals.mock_image import MockImageProvider
+
+    provider = MockImageProvider()
+    outputs = []
+    for name, extra in (
+        ("a.png", {"caption": "FREE VOICES", "label": "hook"}),
+        ("b.png", {"caption": "SOMETHING ELSE ENTIRELY", "label": "payoff"}),
+    ):
+        out = tmp_path / name
+        provider.generate(
+            ImageRequest(prompt="same prompt", output_path=out, width=270, height=480, seed=7, extra=extra)
+        )
+        outputs.append(out.read_bytes())
+    assert outputs[0] == outputs[1]
+
+
 def test_templates_have_no_cdn_or_dejavu() -> None:
     from app.video_generation.hyperframes import TEMPLATES_DIR
 
